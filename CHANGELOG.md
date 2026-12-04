@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Plans, specs, analyses, research notes, dated notes and `archive/` dirs are skipped by the default targets, like decision records: `plans/`, `specs/`, `analysis/`, `research/`, `proposals/` and `rfcs/` dirs, and `*-plan.md`, `ROADMAP.md` or `2026-06-24-*.md` files.
+- Paths the prose right before them puts in the past ("moved from", "formerly", "phase 10 said") are `unknown`.
+- Snippets: a missing export of a module that re-exports a package wholesale (`export * from '@prisma/client'`) is `unknown`.
+- Symbols: models, types and enums of Prisma schemas are indexed, so `Job.durationMs` resolves against `schema.prisma`.
+
 ### Added
 
 - `check --fast` skips the checks that load the TypeScript compiler (`symbols`, `snippets`), and `check --checks <ids>` runs only the named checks.

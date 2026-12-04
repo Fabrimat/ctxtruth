@@ -248,3 +248,32 @@ describe('paths described as generated', () => {
     ]);
   });
 });
+
+describe('paths described as past locations', () => {
+  const past = (md: string) =>
+    parseMarkdown(md, 'AGENTS.md')
+      .filter((c) => c.kind === 'path')
+      .map((c) => [c.value, c.meta?.past ?? '']);
+
+  it('marks paths the prose right before them puts in the past', () => {
+    const md = [
+      'The head moved the Dockerfile from `ops/Dockerfile` to the root.',
+      '',
+      'The extension lives in `integrations/vscode/` (phase 10 said `apps/vscode`).',
+      '',
+      'Config was renamed from [old](lib/config.ts); formerly `src/cfg.ts`.',
+      '',
+      'Copy `src/a.ts` from `src/b.ts`, then edit `src/c.ts`.',
+    ].join('\n');
+    expect(past(md)).toEqual([
+      ['ops/Dockerfile', 'true'],
+      ['integrations/vscode', ''],
+      ['apps/vscode', 'true'],
+      ['lib/config.ts', 'true'],
+      ['src/cfg.ts', 'true'],
+      ['src/a.ts', ''],
+      ['src/b.ts', ''],
+      ['src/c.ts', ''],
+    ]);
+  });
+});

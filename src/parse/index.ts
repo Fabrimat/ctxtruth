@@ -54,6 +54,10 @@ const COUNTEREXAMPLE =
 const BOUND_BEFORE =
   /\b(?:as of|since|from|up from|before|until|prior to|older than|newer than|at least|introduced in|added in|deprecated in|removed in|starting (?:with|from|in))\s*[`(]*$/i;
 const BOUND_AFTER = /^[`)]*\s*(?:\+|or (?:later|newer|above|higher)|and (?:later|newer|above|up))/i;
+// ponytail: wording right before the path in its paragraph (or line); a past said earlier is missed.
+// "moved the Dockerfile from `ops/Dockerfile`", "formerly `lib/`", "phase 10 said `apps/vscode`".
+const PAST_BEFORE =
+  /(?:\b(?:moved|renamed|migrated|relocated|copied|ported|extracted|split)\b[^.;:!?]{0,60}\bfrom|\b(?:formerly|previously|originally|once|said|used to be(?:\s+(?:in|at|under|called|named))?)|\b(?:was|were)\s+(?:in|at|under|called|named)|\b(?:old|legacy|former|previous)\s+(?:path|location|name|file|folder|dir(?:ectory)?)(?:\s+(?:was|of))?)\s*[`([]*$/i;
 const COMPAT =
   /\b(?:do(?:es)? not support|doesn'?t support|don'?t support|incompatible|not compatible)\b/i;
 const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -87,8 +91,9 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     return { line: i + 1, col: offset - (lineStarts[i] as number) + 1 };
   };
 
-  /** Source text of the paragraph being visited. */
+  /** Source text of the paragraph being visited, and its offset. */
   let item = '';
+  let itemStart = 0;
 
   const add = (
     kind: ClaimKind,
@@ -100,6 +105,13 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     // A file the docs say is generated or created may legitimately be missing from the checkout.
     if (kind === 'path' && (GENERATED.test(lines[pos.line - 1] ?? '') || GENERATED.test(item))) {
       meta = { ...meta, generated: 'true' };
+    }
+    if (kind === 'path' && source !== 'fence') {
+      const at = (lineStarts[pos.line - 1] ?? 0) + pos.col - 1;
+      const from =
+        item !== '' && itemStart <= at ? Math.max(itemStart, at - 120) : at - pos.col + 1;
+      if (PAST_BEFORE.test(src.slice(from, at).replace(/\s+/g, ' ')))
+        meta = { ...meta, past: 'true' };
     }
     if (kind === 'version' && source === 'inline-code') {
       const line = lines[pos.line - 1] ?? '';
@@ -274,8 +286,10 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     if (!('children' in node)) return;
     let skip = false;
     const outer = item;
+    const outerStart = itemStart;
     if (node.type === 'paragraph') {
       item = src.slice(node.position?.start.offset, node.position?.end.offset);
+      itemStart = node.position?.start.offset ?? 0;
     }
     if (node.type === 'link') linkDepth++;
     for (const child of node.children) {
@@ -284,6 +298,7 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     }
     if (node.type === 'link') linkDepth--;
     item = outer;
+    itemStart = outerStart;
   }
 
   visit(tree, false);

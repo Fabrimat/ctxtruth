@@ -242,6 +242,14 @@ describe('paths check: site links and generated files', () => {
     expect((await run(claim('docs/guide/gone/')))?.status).toBe('fail');
   });
 
+  it('is unknown for a missing path the docs describe as a past location', async () => {
+    const c = claim('ops/Dockerfile', { meta: { past: 'true' } });
+    expect(await run(c)).toMatchObject({
+      status: 'unknown',
+      reason: 'described as a past location',
+    });
+  });
+
   it('is unknown for a missing path the docs describe as generated', async () => {
     const c = claim('docs/.vitepress/names.json', { meta: { generated: 'true' } });
     expect(await run(c)).toMatchObject({ status: 'unknown', reason: 'described as generated' });

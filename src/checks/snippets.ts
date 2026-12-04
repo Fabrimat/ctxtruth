@@ -175,6 +175,38 @@ function targetDecls(ts: TS, program: Program, sf: SourceFile, d: Diagnostic): D
   return decl === undefined ? [] : [decl];
 }
 
+/**
+ * The first module outside the repository that `spec` re-exports wholesale (`export * from
+ * 'pkg'`), following re-exports inside the repository: the names it provides are installed or
+ * generated code (a Prisma client) a fresh checkout may not have. Undefined when every star
+ * re-export resolves to repository files.
+ */
+function reexported(
+  ts: TS,
+  program: Program,
+  spec: string,
+  from: string,
+  options: Parameters<TS['resolveModuleName']>[2],
+  host: Parameters<TS['resolveModuleName']>[3],
+  seen = new Set<string>(),
+): string | undefined {
+  const file = ts.resolveModuleName(spec, from, options, host).resolvedModule?.resolvedFileName;
+  if (file === undefined || file.includes('/node_modules/') || seen.has(file)) return undefined;
+  seen.add(file);
+  const sf = program.getSourceFile(file);
+  for (const st of sf?.statements ?? []) {
+    if (!ts.isExportDeclaration(st) || st.exportClause !== undefined) continue;
+    const target = st.moduleSpecifier;
+    if (target === undefined || !ts.isStringLiteral(target)) continue;
+    const next = ts.resolveModuleName(target.text, file, options, host).resolvedModule;
+    // A package outside the repository, or a module that does not resolve (not generated yet).
+    if (next === undefined || next.resolvedFileName.includes('/node_modules/')) return target.text;
+    const inner = reexported(ts, program, target.text, file, options, host, seen);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
 /** Repo files (outside node_modules) the snippet's imports resolve to. */
 function resolvedFiles(
   ts: TS,
@@ -339,6 +371,17 @@ export function snippetsCheckWith(maxFiles: number): Check {
           });
           if (typeof diags === 'string') {
             results.set(p.claim, unknown(p.claim, 'snippets', diags));
+            continue;
+          }
+          // `export * from '@prisma/client'`: the module's exports are generated or installed.
+          const opaque = diags
+            .filter((d) => MISSING_EXPORT.has(d.code))
+            .map((d) => specOf(ts, d))
+            .map((spec) => spec && reexported(ts, program, spec, p.path, options, host))
+            .find((x) => x !== undefined);
+          if (opaque) {
+            const why = `re-exports \`${opaque}\`, whose exports may be generated or not installed`;
+            results.set(p.claim, unknown(p.claim, 'snippets', why));
             continue;
           }
           diags.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));

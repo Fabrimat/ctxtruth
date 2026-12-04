@@ -164,6 +164,9 @@ export const pathsCheck: Check = {
       const { claim, cands } = r;
       const [target = ''] = cands;
       if (cands.some((p) => ignored.has(p))) return unknown(claim, 'paths', 'gitignored', [target]);
+      if (claim.meta?.past === 'true') {
+        return unknown(claim, 'paths', 'described as a past location', [target]);
+      }
       if (claim.meta?.generated === 'true') {
         return unknown(claim, 'paths', 'described as generated', [target]);
       }

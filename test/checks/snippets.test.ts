@@ -203,6 +203,26 @@ describe('snippets check', () => {
     expect(small?.status).toBe('fail');
   });
 
+  it('is unknown for a missing export of a package that re-exports generated code', async () => {
+    const files = {
+      'tsconfig.json': TSCONFIG,
+      'package.json': '{"name":"root"}',
+      'packages/db/package.json': JSON.stringify({ name: '@acme/db', types: 'index.d.ts' }),
+      'packages/db/index.d.ts': "export * from './client';\n",
+      'packages/db/client.d.ts':
+        "export * from '@prisma/client';\nexport declare const local: 1;\n",
+    };
+    const pkgs = [
+      { dir: '', name: 'root' },
+      { dir: 'packages/db', name: '@acme/db' },
+    ];
+    const [r] = await run(files, [snip("import { PrismaClient } from '@acme/db';")], pkgs);
+    expect(r?.status).toBe('unknown');
+    expect(r?.reason).toBe(
+      're-exports `@prisma/client`, whose exports may be generated or not installed',
+    );
+  });
+
   it('only trusts a missing export in a snippet importing a workspace package', async () => {
     const files = {
       'tsconfig.json': TSCONFIG,
