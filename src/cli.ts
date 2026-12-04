@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { enableCompileCache } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CommanderError, Command, InvalidArgumentError, Option } from 'commander';
@@ -35,8 +36,16 @@ interface CheckFlags {
   fix?: boolean;
   patch?: string;
   llmDump?: string;
+  checks?: string;
+  fast?: boolean;
   color: boolean;
 }
+
+const splitIds = (v: string): string[] =>
+  v
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 function parseMaxCost(v: string): number | 'unlimited' {
   if (v === 'unlimited') return v;
@@ -123,6 +132,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         'lowest severity that fails the run (overrides config)',
       ).choices(['error', 'warning', 'none']),
     )
+    .option('--checks <ids>', 'comma-separated checks to run (default: every enabled check)')
+    .option('--fast', 'skip the checks that load the TypeScript compiler (symbols, snippets)')
     .option('--verbose', 'also list claims that could not be verified')
     .option('--llm', 'also judge doc sections against the code with a model (needs an API key)')
     .addOption(
@@ -162,6 +173,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         ...(flags.newOnly && { newOnly: true }),
         onWarning,
         ...(flags.untrusted && { untrusted: true }),
+        ...(flags.checks !== undefined && { checks: splitIds(flags.checks) }),
+        ...(flags.fast && { fast: true }),
         ...(llm && {
           llm: {
             enabled: true as const,
@@ -275,10 +288,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
           ...(flags.config !== undefined && { configPath: resolve(io.cwd, flags.config) }),
           ...(flags.since !== undefined && { since: flags.since }),
           ...(flags.checks !== undefined && {
-            checks: flags.checks
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
+            checks: splitIds(flags.checks),
           }),
           ...(flags.repoName !== undefined && { repoName: flags.repoName }),
           onWarning,
@@ -308,6 +318,9 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
 
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(realpathSync(entry)).href === import.meta.url) {
+  // Caches compiled modules (the TypeScript compiler above all) in the OS temp dir, as tsc does;
+  // NODE_DISABLE_COMPILE_CACHE=1 turns it off.
+  enableCompileCache?.();
   main(process.argv.slice(2), {
     stdout: (s) => process.stdout.write(s),
     stderr: (s) => process.stderr.write(s),

@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { posix } from 'node:path';
 import type { Declaration, Diagnostic, Node, Program, SourceFile } from 'typescript';
 import { compilerOptions, findTsconfig, mappedPackages, virtualHost } from '../index/program.js';
@@ -28,6 +29,31 @@ interface Prepared {
   claim: Claim;
   path: string;
   text: string;
+}
+
+/**
+ * Repository source files one Program may load (node_modules excluded). A snippet importing an
+ * application's entry pulls in its whole module graph: orca's 14,500 files took 2.6 GB.
+ */
+export const MAX_PROGRAM_FILES = 5000;
+
+class TooLarge extends Error {}
+
+/** Module names the repository declares itself (`declare module 'orca'`), from its `.d.ts` files. */
+async function ambientModules(ctx: CheckContext): Promise<Set<string>> {
+  const out = new Set<string>();
+  for (const file of ctx.index.files.files) {
+    if (!file.endsWith('.d.ts') || file.includes('node_modules/')) continue;
+    let text: string;
+    try {
+      text = await readFile(posix.join(ctx.index.root, file), 'utf8');
+    } catch {
+      continue;
+    }
+    for (const m of text.matchAll(/\bdeclare\s+module\s+['"]([^'"*]+)['"]/g))
+      out.add(m[1] as string);
+  }
+  return out;
 }
 
 function skipReason(claim: Claim): string | undefined {
@@ -197,89 +223,140 @@ function verdict(
   return res;
 }
 
-export const snippetsCheck: Check = {
-  id: 'snippets',
-  kinds: ['snippet'],
-  async run(claims, ctx) {
-    if (claims.length === 0) return [];
-    const ts = (await import('typescript')).default;
-    const root = ctx.index.root.replaceAll('\\', '/');
-    const names = mappedPackages(ts, ctx.index);
-    const workspace = ctx.index.packages.all.flatMap((p) => (p.name ? [p.name] : []));
-    const results = new Map<Claim, CheckResult>();
-    const groups = new Map<string, Prepared[]>();
+export const snippetsCheck: Check = snippetsCheckWith(MAX_PROGRAM_FILES);
 
-    claims.forEach((claim, i) => {
-      const reason = skipReason(claim);
-      if (reason !== undefined) return void results.set(claim, unknown(claim, 'snippets', reason));
-      const ext = EXT[claim.meta?.lang ?? ''] ?? 'ts';
-      const path = posix.join(
-        root,
-        docDir(claim.file),
-        `__ctxtruth_snippet_${i}_${claim.line}.${ext}`,
-      );
-      // Appended (not prepended) so line numbers hold; makes every snippet its own module.
-      const prepared = { claim, path, text: `${claim.value}\nexport {};\n` };
-      const key = findTsconfig(ctx.index, docDir(claim.file)) ?? '';
-      groups.set(key, [...(groups.get(key) ?? []), prepared]);
-    });
+/** The snippets check with another Program size limit (tests). */
+export function snippetsCheckWith(maxFiles: number): Check {
+  return {
+    id: 'snippets',
+    kinds: ['snippet'],
+    async run(claims, ctx) {
+      if (claims.length === 0) return [];
+      const ts = (await import('typescript')).default;
+      const root = ctx.index.root.replaceAll('\\', '/');
+      const names = mappedPackages(ts, ctx.index);
+      const workspace = ctx.index.packages.all.flatMap((p) => (p.name ? [p.name] : []));
+      const results = new Map<Claim, CheckResult>();
+      const groups = new Map<string, Prepared[]>();
+      // A workspace package name the repo also declares as an ambient module (a plugin API such as
+      // `orca`) is not the package's own entry: mapping it would judge the wrong module.
+      const ambient = names.length > 0 ? await ambientModules(ctx) : new Set<string>();
+      const shadowed = (claim: Claim): string | undefined =>
+        ts
+          .preProcessFile(claim.value)
+          .importedFiles.map((f) => f.fileName)
+          .find((spec) => ambient.has(spec) && names.includes(spec));
 
-    for (const [key, items] of groups) {
-      const options = compilerOptions(ts, ctx.index, key === '' ? undefined : key);
-      const virtual = new Map(items.map((p) => [p.path, p.text]));
-      const host = virtualHost(ts, options, ctx.index, virtual);
-      const program = ts.createProgram(
-        items.map((p) => p.path),
-        options,
-        host,
-      );
-      for (const p of items) {
-        const sf = program.getSourceFile(p.path);
-        if (sf === undefined || program.getSyntacticDiagnostics(sf).length > 0) {
-          results.set(p.claim, unknown(p.claim, 'snippets', 'not valid TypeScript'));
-          continue;
+      claims.forEach((claim, i) => {
+        const reason = skipReason(claim);
+        if (reason !== undefined)
+          return void results.set(claim, unknown(claim, 'snippets', reason));
+        const spec = ambient.size > 0 ? shadowed(claim) : undefined;
+        if (spec !== undefined) {
+          const why = `imports \`${spec}\`, which the repository also declares as an ambient module`;
+          return void results.set(claim, unknown(claim, 'snippets', why));
         }
-        const all = program.getSemanticDiagnostics(sf).filter((d) => d.start !== undefined);
-        const imports = ts.preProcessFile(p.text).importedFiles.map((f) => f.fileName);
-        const diags = drift(ts, all, imports, names, workspace, {
-          dir: docDir(p.claim.file),
-          files: ctx.index.files,
-          owned: (d) => {
-            const decls = targetDecls(ts, program, sf, d);
-            return (
-              decls.length > 0 &&
-              decls.every((decl) => {
-                const file = decl.getSourceFile();
-                const name = file.fileName.replaceAll('\\', '/');
-                return (
-                  !program.isSourceFileDefaultLibrary(file) &&
-                  !name.includes('/node_modules/') &&
-                  !virtual.has(name) &&
-                  name.toLowerCase().startsWith(`${root.toLowerCase()}/`)
-                );
-              })
-            );
-          },
-        });
-        if (typeof diags === 'string') {
-          results.set(p.claim, unknown(p.claim, 'snippets', diags));
-          continue;
-        }
-        diags.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
-        const files = resolvedFiles(ts, p, options, host, root);
-        results.set(
-          p.claim,
-          verdict(
-            p.claim,
-            ts,
-            diags,
-            (d) => sf.getLineAndCharacterOfPosition(d.start ?? 0),
-            files,
-            ctx,
-          ),
+        const ext = EXT[claim.meta?.lang ?? ''] ?? 'ts';
+        const path = posix.join(
+          root,
+          docDir(claim.file),
+          `__ctxtruth_snippet_${i}_${claim.line}.${ext}`,
         );
+        // Appended (not prepended) so line numbers hold; makes every snippet its own module.
+        const prepared = { claim, path, text: `${claim.value}\nexport {};\n` };
+        const key = findTsconfig(ctx.index, docDir(claim.file)) ?? '';
+        groups.set(key, [...(groups.get(key) ?? []), prepared]);
+      });
+
+      const queue = [...groups];
+      // Parsed repository files of the current group, reused by its retries (same options).
+      let cache = new Map<string, SourceFile | undefined>();
+      let cacheKey: string | undefined;
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        const [key, items] = next;
+        const options = compilerOptions(ts, ctx.index, key === '' ? undefined : key);
+        const virtual = new Map(items.map((p) => [p.path, p.text]));
+        const host = virtualHost(ts, options, ctx.index, virtual);
+        const { getSourceFile } = host;
+        if (cacheKey !== key) {
+          cache = new Map();
+          cacheKey = key;
+        }
+        let loaded = 0;
+        host.getSourceFile = (f, ...rest) => {
+          if (!f.replaceAll('\\', '/').includes('/node_modules/') && ++loaded > maxFiles) {
+            throw new TooLarge();
+          }
+          if (virtual.has(f.replaceAll('\\', '/'))) return getSourceFile(f, ...rest);
+          if (!cache.has(f)) cache.set(f, getSourceFile(f, ...rest));
+          return cache.get(f);
+        };
+        let program: Program;
+        try {
+          program = ts.createProgram(
+            items.map((p) => p.path),
+            options,
+            host,
+          );
+        } catch (err) {
+          if (!(err instanceof TooLarge)) throw err;
+          // One snippet's imports may be the culprit: retry the others one by one.
+          if (items.length > 1) {
+            queue.unshift(...items.map((p): [string, Prepared[]] => [key, [p]]));
+            continue;
+          }
+          const why = `imports more than ${maxFiles} repository files to type-check`;
+          for (const p of items) results.set(p.claim, unknown(p.claim, 'snippets', why));
+          continue;
+        }
+        for (const p of items) {
+          const sf = program.getSourceFile(p.path);
+          if (sf === undefined || program.getSyntacticDiagnostics(sf).length > 0) {
+            results.set(p.claim, unknown(p.claim, 'snippets', 'not valid TypeScript'));
+            continue;
+          }
+          const all = program.getSemanticDiagnostics(sf).filter((d) => d.start !== undefined);
+          const imports = ts.preProcessFile(p.text).importedFiles.map((f) => f.fileName);
+          const diags = drift(ts, all, imports, names, workspace, {
+            dir: docDir(p.claim.file),
+            files: ctx.index.files,
+            owned: (d) => {
+              const decls = targetDecls(ts, program, sf, d);
+              return (
+                decls.length > 0 &&
+                decls.every((decl) => {
+                  const file = decl.getSourceFile();
+                  const name = file.fileName.replaceAll('\\', '/');
+                  return (
+                    !program.isSourceFileDefaultLibrary(file) &&
+                    !name.includes('/node_modules/') &&
+                    !virtual.has(name) &&
+                    name.toLowerCase().startsWith(`${root.toLowerCase()}/`)
+                  );
+                })
+              );
+            },
+          });
+          if (typeof diags === 'string') {
+            results.set(p.claim, unknown(p.claim, 'snippets', diags));
+            continue;
+          }
+          diags.sort((a, b) => (a.start ?? 0) - (b.start ?? 0));
+          const files = resolvedFiles(ts, p, options, host, root);
+          results.set(
+            p.claim,
+            verdict(
+              p.claim,
+              ts,
+              diags,
+              (d) => sf.getLineAndCharacterOfPosition(d.start ?? 0),
+              files,
+              ctx,
+            ),
+          );
+        }
       }
-    }
-    return claims.map((c) => results.get(c) ?? unknown(c, 'snippets', 'not checked'));
-  },
-};
+      return claims.map((c) => results.get(c) ?? unknown(c, 'snippets', 'not checked'));
+    },
+  };
+}

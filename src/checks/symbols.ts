@@ -53,6 +53,8 @@ function confident(name: string, candidates: Iterable<string>): string | undefin
   return name.length < 5 ? undefined : closest(name, all, Math.floor(name.length * 0.25));
 }
 
+const upper = (s: string): boolean => /^[A-Z]/.test(s);
+
 /**
  * Whether `name` looks like a rename of a declared root: the same name in another case
  * (`formatTimeStamp` -> `formatTimestamp`), or a unique typo-sized rename (`isRename`). Never a
@@ -60,7 +62,6 @@ function confident(name: string, candidates: Iterable<string>): string | undefin
  * Pascal case: `RuntimeError` vs `runtimeError` or `vmForks` vs `VmForksPoolWorker` are other kinds.
  */
 function renamed(name: string, candidates: Iterable<string>): string | undefined {
-  const upper = (s: string): boolean => /^[A-Z]/.test(s);
   const all = [...candidates].filter((c) => c !== name && upper(c) === upper(name));
   const lower = name.toLowerCase();
   const same = all.filter((c) => c.toLowerCase() === lower);
@@ -113,7 +114,40 @@ function lookupMember(index: SymbolIndex, decls: SymbolDecl[], member: string): 
 
 const files = (decls: SymbolDecl[]): string[] => [...new Set(decls.map((d) => d.file))];
 
-function verify(claim: Claim, index: SymbolIndex, severity: Severity): CheckResult {
+type Shipped = (name: string) => string[];
+
+/**
+ * Rename candidates for `name`: declarations outside tests whose length is within 2 of it. A
+ * rename is a case-only change or an edit distance of at most 2 (`isRename`), so no other length
+ * can match; bucketing keeps a large codebase from comparing every name with every claim.
+ */
+function shippedNames(index: SymbolIndex): Shipped {
+  let byLength: Map<number, string[]> | undefined;
+  return (name) => {
+    if (byLength === undefined) {
+      byLength = new Map();
+      for (const [n, ds] of index.decls) {
+        // A test helper (`registeredCodec` in a test file) is no evidence of what the docs renamed.
+        if (!ds.some((d) => !TEST_FILE.test(d.file))) continue;
+        const list = byLength.get(n.length);
+        if (list) list.push(n);
+        else byLength.set(n.length, [n]);
+      }
+    }
+    const out: string[] = [];
+    for (let len = name.length - 2; len <= name.length + 2; len++) {
+      out.push(...(byLength.get(len) ?? []));
+    }
+    return out;
+  };
+}
+
+function verify(
+  claim: Claim,
+  index: SymbolIndex,
+  severity: Severity,
+  shipped: Shipped,
+): CheckResult {
   const [root = '', member] = claim.value.split('.');
   const decls = index.decls.get(root);
   if (decls) {
@@ -156,20 +190,13 @@ function verify(claim: Claim, index: SymbolIndex, severity: Severity): CheckResu
       ? pass(claim, 'symbols', [where])
       : unknown(claim, 'symbols', 'members not indexed', [where]);
   }
-  // A test helper (`registeredCodec` in a test file) is no evidence of what the docs renamed.
-  const shipped = [...index.decls].filter(([, ds]) => ds.some((d) => !TEST_FILE.test(d.file)));
-  const near = renamed(
-    root,
-    shipped.map(([name]) => name),
-  );
   const call = claim.meta?.call === 'true';
   // Weak calls/chains (`path.join()`, `res.send()`) are usually variables or imports: never a root failure.
   const generic = claim.meta?.shape === 'weak' && (member !== undefined || call);
   // A bare camelCase name (`devDependencies`, `todoId`) is a config key, option or variable.
   const bare = member === undefined && !call && !/^[A-Z]/.test(root);
-  if (near === undefined || generic || bare || index.skipped > 0) {
-    return unknown(claim, 'symbols', 'not found in the codebase');
-  }
+  const near = generic || bare || index.skipped > 0 ? undefined : renamed(root, shipped(root));
+  if (near === undefined) return unknown(claim, 'symbols', 'not found in the codebase');
   const [decl] = index.decls.get(near) ?? [];
   return fail(
     claim,
@@ -190,6 +217,7 @@ export const symbolsCheck: Check = {
     if (index.decls.size === 0) {
       return claims.map((c) => unknown(c, 'symbols', 'no TypeScript/JavaScript sources'));
     }
-    return claims.map((claim) => verify(claim, index, ctx.severity));
+    const shipped = shippedNames(index);
+    return claims.map((claim) => verify(claim, index, ctx.severity, shipped));
   },
 };

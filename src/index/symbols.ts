@@ -350,9 +350,11 @@ export async function buildSymbolIndex(
   root: string,
   files: readonly string[],
 ): Promise<SymbolIndex> {
-  const t = (await import('typescript')).default;
   const out: SymbolIndex = { decls: new Map(), external: new Map(), loose: new Map(), skipped: 0 };
   const code = files.filter(isCode);
+  // A repository without JS/TS sources (Go, Rust, Python) never loads the compiler.
+  if (code.length === 0) return out;
+  const t = (await import('typescript')).default;
   for (let i = 0; i < code.length; i += 64) {
     const batch = await Promise.all(
       code.slice(i, i + 64).map(async (file) => {

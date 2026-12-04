@@ -1,5 +1,16 @@
+const compiled = new Map<string, RegExp>();
+
 /** Anchored POSIX glob: `**` crosses directories, `*` and `?` stay within one segment. */
 export function globToRegExp(pattern: string): RegExp {
+  let cached = compiled.get(pattern);
+  if (cached === undefined) {
+    cached = compile(pattern);
+    compiled.set(pattern, cached);
+  }
+  return cached;
+}
+
+function compile(pattern: string): RegExp {
   let re = '';
   for (let i = 0; i < pattern.length; i++) {
     const c = pattern.charAt(i);

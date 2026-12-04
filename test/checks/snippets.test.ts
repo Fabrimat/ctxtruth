@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { snippetsCheck } from '../../src/checks/snippets.js';
+import { snippetsCheck, snippetsCheckWith } from '../../src/checks/snippets.js';
 import { parseMarkdown } from '../../src/parse/index.js';
 import type { Claim } from '../../src/types.js';
 import { makeClaim, makeCtx, makeIndex } from '../helpers/repo.js';
@@ -159,6 +159,48 @@ describe('snippets check', () => {
     expect(ok?.resolvedFiles).toEqual(['packages/core/src/index.ts']);
     expect(bad?.status).toBe('fail');
     expect(bad?.finding?.message).toContain('(TS2305)');
+  });
+
+  it('is unknown for a workspace name the repository also declares as an ambient module', async () => {
+    const files = {
+      'tsconfig.json': TSCONFIG,
+      'package.json': JSON.stringify({ name: 'app', main: './out/main.js' }),
+      'src/main.ts': 'export const boot = 1;\n',
+      'types/plugin.d.ts': "declare module 'app' {\n  export const plugin: { on(): void };\n}\n",
+    };
+    const [r, other] = await run(
+      files,
+      [snip("import { plugin } from 'app';\nplugin.on();"), snip("import { nope } from 'app';")],
+      [{ dir: '', name: 'app' }],
+    );
+    expect(r?.status).toBe('unknown');
+    expect(r?.reason).toContain('ambient module');
+    expect(other?.status).toBe('unknown');
+  });
+
+  it('is unknown when a snippet pulls in more repository files than the limit', async () => {
+    const files: Record<string, string> = { 'tsconfig.json': TSCONFIG };
+    for (let i = 0; i < 5; i++) {
+      files[`src/m${i}.ts`] =
+        i < 4
+          ? `export * from './m${i + 1}';\nexport const v${i} = ${i};\n`
+          : 'export const v4 = 4;\n';
+    }
+    files['src/small.ts'] = FORMAT;
+    const repo = makeTmpRepo(files);
+    cleanups.push(repo.cleanup);
+    const index = makeIndex({ files: Object.keys(files), root: repo.dir });
+    const [big, small] = await snippetsCheckWith(3).run(
+      [
+        snip("import { v4 } from './src/m0';\nv4;"),
+        snip("import { formatTimestmp } from './src/small';"),
+      ],
+      makeCtx(index),
+    );
+    expect(big?.status).toBe('unknown');
+    expect(big?.reason).toBe('imports more than 3 repository files to type-check');
+    // Retried alone, the other snippet is still judged.
+    expect(small?.status).toBe('fail');
   });
 
   it('only trusts a missing export in a snippet importing a workspace package', async () => {

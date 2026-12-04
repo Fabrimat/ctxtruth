@@ -58,6 +58,10 @@ export interface CheckOptions {
   newOnly?: boolean;
   /** The repository is untrusted: never import its config or plugin code. */
   untrusted?: boolean;
+  /** Run only these checks (built-in or plugin ids); the others are off for this run. */
+  checks?: string[];
+  /** Skip the checks that load the TypeScript compiler (`symbols`, `snippets`). */
+  fast?: boolean;
   /** Model-judged checks (`--llm`). Absent: no model is called and no SDK is loaded. */
   llm?: LlmOptions;
   /** Receives non-fatal configuration warnings (e.g. a rule for a plugin that is not loaded). */
@@ -211,8 +215,27 @@ export interface CheckOutput {
   descriptions: Record<string, string>;
 }
 
+/** Checks that load the TypeScript compiler; `--fast` skips them. */
+export const SLOW_CHECKS: readonly string[] = ['symbols', 'snippets'];
+
+/** Turns off the checks `--checks` leaves out and, with `--fast`, the slow ones. */
+export function selectChecks(loaded: Loaded, opts: Pick<CheckOptions, 'checks' | 'fast'>): Loaded {
+  if (opts.checks === undefined && !opts.fast) return loaded;
+  const known = [...loaded.checks.map((c) => c.id), 'semantic'];
+  for (const id of opts.checks ?? []) {
+    if (!known.includes(id))
+      throw new Error(`unknown check \`${id}\` (known: ${known.join(', ')})`);
+  }
+  const rules = { ...loaded.config.rules };
+  for (const id of known) {
+    const left = opts.checks !== undefined && !opts.checks.includes(id);
+    if (left || (opts.fast && SLOW_CHECKS.includes(id))) rules[id] = 'off';
+  }
+  return { ...loaded, config: { ...loaded.config, rules } };
+}
+
 export async function check(opts: CheckOptions): Promise<CheckOutput> {
-  return checkLoaded(opts, await load(resolve(opts.root), opts));
+  return checkLoaded(opts, selectChecks(await load(resolve(opts.root), opts), opts));
 }
 
 /** `check` with an already-loaded config (blame reuses it for its probes). */

@@ -236,6 +236,40 @@ describe('ctxtruth check', () => {
     });
   });
 
+  describe('--checks and --fast', () => {
+    const checkIds = (out: string): string[] =>
+      [
+        ...new Set(
+          (JSON.parse(out) as { findings: { checkId: string }[] }).findings.map((f) => f.checkId),
+        ),
+      ].sort();
+
+    it('--checks runs only the named checks', async () => {
+      const { code, out } = await run([
+        'check',
+        '--root',
+        drift,
+        '--format',
+        'json',
+        '--checks',
+        'paths, scripts',
+      ]);
+      expect(code).toBe(1);
+      expect(checkIds(out)).toEqual(['paths', 'scripts']);
+    });
+
+    it('--fast skips symbols and snippets', async () => {
+      const { out } = await run(['check', '--root', drift, '--format', 'json', '--fast']);
+      expect(checkIds(out)).toEqual(['commands', 'paths', 'scripts', 'versions']);
+    });
+
+    it('exits 2 on an unknown check id', async () => {
+      const { code, err } = await run(['check', '--root', drift, '--checks', 'pahts']);
+      expect(code).toBe(2);
+      expect(err).toContain('unknown check `pahts`');
+    });
+  });
+
   it('exits 2 when --changed-only or --new-only has no base ref', async () => {
     for (const flag of ['--changed-only', '--new-only']) {
       const { code, err } = await run(['check', '--root', drift, flag]);
