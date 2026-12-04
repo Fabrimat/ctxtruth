@@ -38,7 +38,8 @@ interface Pos {
 const FENCE_LANGS = new Set(['sh', 'bash', 'shell', 'zsh', 'console', 'shellsession']);
 const CONSOLE_LANGS = new Set(['console', 'shellsession']);
 const SNIPPET_LANGS = new Set(['ts', 'typescript', 'tsx', 'mts', 'cts']);
-const PACKAGE_MANAGER_COMMAND = /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)/;
+const PACKAGE_MANAGER_COMMAND =
+  /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno)\s+\S/;
 // ponytail: word test on the claim's line or paragraph; misses a "generated" said a paragraph away.
 const GENERATED =
   /\b(?:(?:auto-?)?generated|generates?|created by|written by|output of|build output)\b/i;

@@ -88,14 +88,14 @@ These numbers are in-sample: the precision rules were developed against these sa
 
 ## What it checks
 
-| Check      | Status | What it verifies                                                                          |
-| ---------- | ------ | ----------------------------------------------------------------------------------------- |
-| `paths`    | M1     | Files and directories mentioned in inline code and links exist. Suggests renames/moves.   |
-| `scripts`  | M1     | Script names used with `npm`, `pnpm`, `yarn` and `bun` exist in the right `package.json`. |
-| `commands` | M1     | Binaries run with `pnpm exec` are installed (a missing bare binary may be a global tool). |
-| `symbols`  | M2     | Functions, classes and members named in inline code exist. Suggests renamed symbols.      |
-| `snippets` | M2     | `ts`/`tsx` code blocks still type-check against the code they import.                     |
-| `versions` | M2     | `pkg@version` mentions match the installed version, the lockfile or `package.json`.       |
+| Check      | Status | What it verifies                                                                                                                                                                            |
+| ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths`    | M1     | Files and directories mentioned in inline code and links exist. Suggests renames/moves.                                                                                                     |
+| `scripts`  | M1     | Script names used with `npm`, `pnpm`, `yarn` and `bun` exist in the right `package.json`; tasks, targets and recipes of mise, make, just, cargo, deno, uv and poetry exist in their config. |
+| `commands` | M1     | Binaries run with `pnpm exec` are installed (a missing bare binary may be a global tool).                                                                                                   |
+| `symbols`  | M2     | Functions, classes and members named in inline code exist. Suggests renamed symbols.                                                                                                        |
+| `snippets` | M2     | `ts`/`tsx` code blocks still type-check against the code they import.                                                                                                                       |
+| `versions` | M2     | `pkg@version` mentions match the installed version, the lockfile or `package.json`.                                                                                                         |
 
 Plugins add checks for claims ctxtruth does not know about, such as your own CLI's commands or ids from a content index: see [docs/plugins.md](docs/plugins.md).
 
@@ -105,9 +105,10 @@ Monorepos are understood: a script is looked up in the nearest package, workspac
 
 `ctxtruth` parses Markdown properly rather than grepping it, and only treats something as a claim when it has a clear shape.
 
-- **Inline code** that looks like a path (it has an extension or a slash) becomes a path claim. Inline `npm`, `pnpm`, `yarn`, `bun` and `npx` commands become script claims.
+- **Inline code** that looks like a path (it has an extension or a slash) becomes a path claim. Inline `npm`, `pnpm`, `yarn`, `bun` and `npx` commands become script claims, and so do the tool commands listed below.
 - **Links and images** with a relative target become path claims, resolved against the document's own directory first, then the repo root. URLs and anchors are ignored.
 - **Shell fences** (`sh`, `bash`, `shell`, `zsh`, `console`) are split into commands. Package-manager invocations become script claims and the first binary of other commands becomes a command claim. Line continuations and `&&` chains are handled.
+- **Other ecosystems:** `mise run <task>`, `make <target>`, `just <recipe>`, `deno task <task>`, `uv run <script>` and `poetry run <script>` become script claims; `cargo` commands give claims for `-p <package>`, `--bin`, `--example` and `--features`; relative package paths of `go run|build|test` and files run by `uv run`, `deno run` or `cargo install --path` become path claims.
 - **Inline code** shaped like a symbol (`createUser()`, `UserService.find`, `new Client()`, or a camelCase/PascalCase name) becomes a symbol claim; `zod@4`-style mentions and `pnpm add pkg@range` arguments become version claims.
 - **TypeScript fences** (`ts`, `typescript`, `tsx`, `mts`, `cts`) become snippet claims. Add `ignore` to the fence info (` ```ts ignore `) or a `ctxtruth-ignore` comment to skip pseudo-code.
 - **Plain prose** is only scanned when `prose` is enabled, because it is noisy.
@@ -122,6 +123,7 @@ Some claims cannot be verified and are reported as `unknown`, not as failures. T
 - _Symbols that are not in the repository_ (globals, imports from packages, framework hooks) cannot be told apart from deleted ones, so a missing symbol is only reported when there is evidence of a rename: a close match in the codebase. A missing member of a class or object the repository defines is always reported.
 - _Snippets_ only fail on a small set of type errors that mean drift: a missing export, property or module, or a wrong argument count or type. Undeclared variables and other partial-snippet noise are ignored, and code that does not parse is `unknown`.
 - _Versions_ of packages no `package.json` declares are not checked.
+- _Tool names_ are only reported when the tool's config is complete in the checkout: a Makefile with an `include`, pattern rules or computed targets, a justfile with `import` or `mod`, a mise config with task `includes`, or a target that make could build from a file by an implicit rule makes a missing name `unknown`. A name defined in another dir's config is `unknown` (it may be run from there), a `cargo -p` that names a dependency is `unknown`, and `uv run`/`poetry run` names that are not project scripts are `unknown`, since they may be a dependency's command or anything on `PATH`.
 
 Precision comes first: when in doubt, a claim is `unknown`, never a finding.
 

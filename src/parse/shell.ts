@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { inlinePath } from './paths.js';
+import { toolClaims } from './tools.js';
 import { packageSpec } from './versions.js';
 
 export interface Extracted {
@@ -10,7 +11,7 @@ export interface Extracted {
   meta?: Record<string, string>;
 }
 
-interface Tok {
+export interface Tok {
   text: string;
   at: number;
   /** Offset just past the raw token. */
@@ -93,7 +94,7 @@ const KNOWN_BOOLEAN_FLAGS = new Set(
   ).split(' '),
 );
 
-interface Scan {
+export interface Scan {
   pos: Tok[];
   meta: Record<string, string>;
   /** For each unrecognised flag, how many positionals preceded it. */
@@ -101,7 +102,7 @@ interface Scan {
 }
 
 /** Splits flags from positionals; stops at `--`. */
-function scan(
+export function scan(
   args: Tok[],
   valued: Record<string, string>,
   bool: Record<string, string> = {},
@@ -129,13 +130,13 @@ function scan(
 }
 
 /** True when an unrecognised flag precedes the claim token, so its position is unreliable. */
-const blocked = (sc: Scan, tok: Tok): boolean => {
+export const blocked = (sc: Scan, tok: Tok): boolean => {
   const idx = sc.pos.indexOf(tok);
   return sc.unknown.some((n) => n <= idx);
 };
 
 /** `<script>`, `{name}`, `$SCRIPT`, `[cmd]`, `...`: documentation placeholders, not names. */
-const PLACEHOLDER = /[<>{}[\]$]|\.\.\./;
+export const PLACEHOLDER = /[<>{}[\]$]|\.\.\./;
 
 function script(
   pm: string,
@@ -324,6 +325,9 @@ function classify(raw: Tok[], line: string, adopted: Adopted): Extracted[] {
     case 'npx':
       return npx(rest);
   }
+  // A tool line that names nothing checkable stays a plain command claim.
+  const tool = toolClaims(name, rest);
+  if (tool !== undefined && tool.length > 0) return tool;
   if (name.includes('/')) {
     // Only relative paths; absolute, `~` and `$VAR` forms are rejected here or by inlinePath.
     const parts = name.startsWith('/') ? null : inlinePath(name);
