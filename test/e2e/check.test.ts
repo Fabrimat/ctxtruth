@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FORMATS, formatReport } from '../../src/report/index.js';
 import { check } from '../../src/run.js';
@@ -241,6 +242,19 @@ describe('check() on historical records', () => {
         { dir: 'docs/adrs', reason: 'decision records', files: 1 },
         { dir: 'docs/releases', reason: 'release notes', files: 1 },
       ]);
+    } finally {
+      r.cleanup();
+    }
+  });
+});
+
+describe('check() on unreadable docs', () => {
+  it.skipIf(process.platform === 'win32')('skips a doc that is a dangling symlink', async () => {
+    const r = makeTmpRepo({ 'docs/guide.md': 'See `src/gone.ts`.\n' }, { git: true });
+    try {
+      symlinkSync('packages/missing/README.md', join(r.dir, 'README.md'));
+      const { report } = await check({ root: r.dir });
+      expect(report.files.map((f) => f.file)).toEqual(['docs/guide.md']);
     } finally {
       r.cleanup();
     }

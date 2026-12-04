@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Fixed
 
+- A target doc that cannot be read (a dangling symlink, as vercel/ai's README at the study commit) is skipped instead of failing the run with exit code 2.
 - A snippet that pulls more than 5,000 repository files into its TypeScript Program is `unknown` instead of running out of memory; the other snippets of its group are retried one by one.
 - A workspace package name that the repository also declares as an ambient module (`declare module 'orca'`, a plugin API) is no longer mapped to the package's sources, so its snippets are `unknown`.
 
