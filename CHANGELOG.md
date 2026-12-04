@@ -10,6 +10,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `check --fast` skips the checks that load the TypeScript compiler (`symbols`, `snippets`), and `check --checks <ids>` runs only the named checks.
 - A reproducible benchmark of wall time and peak memory, overall and per check (`bench/perf`).
 - `scripts` checks more than npm: `mise run` tasks (TOML tasks, aliases and file tasks, merged from parent dirs), `make` targets, `just` recipes and aliases, `deno task` tasks (deno.json(c), workspace members and package.json scripts), `cargo` packages, binaries, examples and features of the workspace, and `uv run`/`poetry run` project scripts. Configs that may define names ctxtruth cannot see (includes, pattern rules, imports) make a missing name `unknown`.
+- Regolith projects: `regolith run|watch <profile>` and `regolith apply-filter <filter>` are checked against `config.json`; lowercase names in prose before "filter" or "profile" fail only as renames.
 - Relative package paths of `go run|build|test` and files run by `uv run`, `deno run` or `cargo install --path` are path claims.
 
 ### Fixed

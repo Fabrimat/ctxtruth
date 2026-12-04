@@ -1,0 +1,13 @@
+{
+  "name": "polyglot",
+  "author": "ctxtruth tests",
+  "packs": { "behaviorPack": "./packs/BP", "resourcePack": "./packs/RP" },
+  "regolith": {
+    "dataPath": "./packs/data",
+    "filterDefinitions": { "texture_list": { "url": "example.com/filters", "version": "1.0.0" } },
+    "profiles": {
+      "default": { "filters": [{ "filter": "texture_list" }], "export": { "target": "local" } },
+      "build": { "filters": [{ "filter": "texture_list" }], "export": { "target": "local" } }
+    }
+  }
+}

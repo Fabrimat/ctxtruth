@@ -246,3 +246,26 @@ describe('check() on historical records', () => {
     }
   });
 });
+
+describe('check() on the polyglot fixture (mise, make, go, cargo, Regolith)', () => {
+  it('reports only the drifted names and paths', async () => {
+    const { report } = await check({ root: fixture('polyglot') });
+    expect(report.findings.map((f) => [f.line, f.checkId, f.message])).toEqual([
+      [7, 'scripts', 'Task `pakc` is not defined in `mise.toml` (did you mean `pack`?)'],
+      [9, 'scripts', 'Target `check` is not defined in `Makefile`'],
+      [11, 'paths', 'Path `./cmd/worker` does not exist'],
+      [
+        14,
+        'scripts',
+        'Package `engin` is not defined in the Cargo workspace (`Cargo.toml`) (did you mean `engine`?)',
+      ],
+      [16, 'scripts', 'Profile `release` is not defined in the profiles of `config.json`'],
+      [
+        22,
+        'scripts',
+        'Filter `texture_lists` is not defined in the filter definitions of `config.json` (did you mean `texture_list`?)',
+      ],
+    ]);
+    expect(report.summary).toMatchObject({ claims: 18, fail: 6, unknown: 0 });
+  });
+});

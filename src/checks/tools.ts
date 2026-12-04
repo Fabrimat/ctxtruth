@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { posix } from 'node:path';
 import { globToRegExp } from '../index/glob.js';
 import type { CheckContext, CheckResult, Claim, FileIndex } from '../types.js';
-import { closest } from '../util/distance.js';
+import { closest, isRename } from '../util/distance.js';
 import { docDir, fail, pass, unknown } from './result.js';
 
 /** Package managers of `script` claims this module checks; the others are npm-style. */
@@ -14,6 +14,7 @@ export const TOOL_PMS: ReadonlySet<string> = new Set([
   'uv',
   'poetry',
   'deno',
+  'regolith',
 ]);
 
 /**
@@ -461,6 +462,80 @@ async function pythonScripts(reader: Reader, from: string): Promise<Defined | un
   return undefined;
 }
 
+/* ---------- regolith ---------- */
+
+interface RegolithProject {
+  file: string;
+  profiles: Set<string>;
+  filters: Set<string>;
+}
+
+/** A Regolith `config.json` (one with a `regolith` object); null when it does not parse. */
+async function regolithAt(
+  reader: Reader,
+  dir: string,
+): Promise<RegolithProject | null | undefined> {
+  const file = join(dir, 'config.json');
+  const doc = await reader.parseJsonc(file);
+  if (doc === undefined || (doc !== null && !isRecord(doc.regolith))) return undefined;
+  if (doc === null) return null;
+  const r = doc.regolith as Toml;
+  return {
+    file,
+    profiles: new Set(isRecord(r.profiles) ? Object.keys(r.profiles) : []),
+    filters: new Set(isRecord(r.filterDefinitions) ? Object.keys(r.filterDefinitions) : []),
+  };
+}
+
+/**
+ * `regolith run <profile>` and `apply-filter <filter>` against the project's `config.json`.
+ * Regolith reads `config.json` from the working dir only: the nearest project above the doc, or
+ * the only project of the repository.
+ */
+async function verifyRegolith(
+  claim: Claim,
+  ctx: CheckContext,
+  reader: Reader,
+): Promise<CheckResult> {
+  const { dirs, explicit } = claimDir(claim);
+  let project: RegolithProject | null | undefined;
+  for (const d of explicit ? dirs : upwards(dirs[0] as string)) {
+    project = await regolithAt(reader, d);
+    if (project !== undefined) break;
+  }
+  if (project === undefined && !explicit) {
+    const all = ctx.index.files.files.filter((f) => posix.basename(f) === 'config.json');
+    const projects = (await Promise.all(all.map((f) => regolithAt(reader, docDir(f))))).filter(
+      (p) => p !== undefined,
+    );
+    if (projects.length === 1) project = projects[0];
+  }
+  if (project === undefined) return unknown(claim, 'scripts', 'no Regolith config.json');
+  if (project === null) return unknown(claim, 'scripts', '`config.json` does not parse');
+  const filter = claim.meta?.target === 'filter';
+  const names = filter ? project.filters : project.profiles;
+  if (names.has(claim.value)) return pass(claim, 'scripts', [project.file]);
+  const prose = claim.meta?.prose === 'true';
+  // A name in prose ("the `eslint` filter") may mean something else: only a rename is a finding.
+  const near = prose
+    ? [...names].find((n) => isRename(claim.value, n))
+    : closest(claim.value, [...names], 2);
+  if (prose && near === undefined) {
+    return unknown(claim, 'scripts', `no ${filter ? 'filter' : 'profile'} with this name`, [
+      project.file,
+    ]);
+  }
+  const where = filter ? 'the filter definitions' : 'the profiles';
+  return fail(
+    claim,
+    'scripts',
+    ctx.severity,
+    `${filter ? 'Filter' : 'Profile'} \`${claim.value}\` is not defined in ${where} of \`${project.file}\`${near ? ` (did you mean \`${near}\`?)` : ''}`,
+    [project.file],
+    near,
+  );
+}
+
 /* ---------- verification ---------- */
 
 const NOUN: Record<string, string> = {
@@ -711,6 +786,9 @@ export async function verifyTools(
         break;
       case 'cargo':
         out.push(await verifyCargo(claim, ctx, reader));
+        break;
+      case 'regolith':
+        out.push(await verifyRegolith(claim, ctx, reader));
         break;
       default:
         out.push(await verifyPython(claim, reader));

@@ -2,8 +2,8 @@ import { inlinePath } from './paths.js';
 import { blocked, PLACEHOLDER, scan, type Extracted, type Scan, type Tok } from './shell.js';
 
 /**
- * Claims of build tools and task runners outside npm: mise, make, just, cargo, go, uv, poetry and
- * deno. Names become `script` claims with `meta.pm` naming the tool (checked by `scripts`);
+ * Claims of build tools and task runners outside npm: mise, make, just, cargo, go, uv, poetry,
+ * deno and Regolith (Minecraft Bedrock add-ons). Names become `script` claims with `meta.pm` naming the tool (checked by `scripts`);
  * relative package and file arguments become `path` claims. Returns undefined for a binary that
  * is not one of these tools, and [] when the line names nothing checkable.
  */
@@ -24,6 +24,8 @@ export function toolClaims(name: string, args: Tok[]): Extracted[] | undefined {
       return pythonRun(name, args);
     case 'deno':
       return deno(args);
+    case 'regolith':
+      return regolith(args);
   }
   return undefined;
 }
@@ -306,5 +308,16 @@ function deno(args: Tok[]): Extracted[] {
     const [file] = sc.pos;
     return file === undefined ? [] : pathArg(file, sc);
   }
+  return [];
+}
+
+/** `regolith run build`, `regolith watch dev`: profiles; `regolith apply-filter fmt`: a filter. */
+function regolith(args: Tok[]): Extracted[] {
+  const sc = scan(args, {}, flags('--debug -d --force -f'));
+  const [sub, name] = sc.pos;
+  if (sub?.text === 'run' || sub?.text === 'watch') {
+    return named('regolith', sc, name, { target: 'profile' });
+  }
+  if (sub?.text === 'apply-filter') return named('regolith', sc, name, { target: 'filter' });
   return [];
 }

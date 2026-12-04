@@ -37,9 +37,12 @@ interface Pos {
 
 const FENCE_LANGS = new Set(['sh', 'bash', 'shell', 'zsh', 'console', 'shellsession']);
 const CONSOLE_LANGS = new Set(['console', 'shellsession']);
+const REGOLITH_NOUN = /^ (filter|profile)\b/i;
+// Lowercase only: a PascalCase name before "filter" is more likely a class (a symbol claim).
+const REGOLITH_NAME = /^[a-z][a-z0-9_-]*$/;
 const SNIPPET_LANGS = new Set(['ts', 'typescript', 'tsx', 'mts', 'cts']);
 const PACKAGE_MANAGER_COMMAND =
-  /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno)\s+\S/;
+  /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno|regolith)\s+\S/;
 // ponytail: word test on the claim's line or paragraph; misses a "generated" said a paragraph away.
 const GENERATED =
   /\b(?:(?:auto-?)?generated|generates?|created by|written by|output of|build output)\b/i;
@@ -151,6 +154,16 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
         add(c.kind, c.value, posAt(base + c.index), 'inline-code', c.meta);
       }
       return;
+    }
+    // "the `build` profile", "the `texture_list` filter": Regolith names in prose.
+    const end = node.position?.end.offset;
+    const noun = end === undefined ? undefined : REGOLITH_NOUN.exec(src.slice(end, end + 12))?.[1];
+    if (noun !== undefined && REGOLITH_NAME.test(code)) {
+      return add('script', code, posAt(base), 'inline-code', {
+        pm: 'regolith',
+        target: noun.toLowerCase(),
+        prose: 'true',
+      });
     }
     const parts = inlinePath(code);
     if (parts) return addPath(parts, posAt(base), 'inline-code');
