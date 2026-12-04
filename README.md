@@ -31,7 +31,7 @@ pnpm exec ctxtruth check
 
 It needs Node.js 22.18 or later and reads the repository in the current directory (or `--root`).
 Inside a git repository it only looks at files git knows about, so ignored build output is never scanned.
-It never writes files.
+It never writes to the repository. The CLI keeps Node.js's compile cache in the OS temp dir (`NODE_DISABLE_COMPILE_CACHE=1` turns it off).
 
 ### GitHub Action
 
@@ -194,6 +194,8 @@ ctxtruth check [paths...] [options]
 | `--root <dir>`      | Repository root. Defaults to the current directory.                                                                                                                                  |
 | `--fail-on <level>` | `error`, `warning` or `none`. Overrides the config file.                                                                                                                             |
 | `--untrusted`       | Never import code from the repository: a `ctxtruth.config.{ts,mts,mjs,js}` is skipped (an explicit one is an error) and config `plugins` are ignored. Also on `blame` and `history`. |
+| `--checks <ids>`    | Run only these checks (comma-separated built-in or plugin ids); the others are off for this run.                                                                                     |
+| `--fast`            | Skip `symbols` and `snippets`, the checks that load the TypeScript compiler (see [the benchmark](bench/perf/README.md)).                                                             |
 | `--verbose`         | Also list claims that were `unknown`, with the reason.                                                                                                                               |
 | `--no-color`        | Disable colour. Colour is also off when not a TTY, with `NO_COLOR`, or in JSON.                                                                                                      |
 | `--llm`             | Also run the model-judged semantic check (see [Semantic drift](#semantic-drift-opt-in)).                                                                                             |

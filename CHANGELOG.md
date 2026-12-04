@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `check --fast` skips the checks that load the TypeScript compiler (`symbols`, `snippets`), and `check --checks <ids>` runs only the named checks.
+- A reproducible benchmark of wall time and peak memory, overall and per check (`bench/perf`).
+
+### Fixed
+
+- A snippet that pulls more than 5,000 repository files into its TypeScript Program is `unknown` instead of running out of memory; the other snippets of its group are retried one by one.
+- A workspace package name that the repository also declares as an ambient module (`declare module 'orca'`, a plugin API) is no longer mapped to the package's sources, so its snippets are `unknown`.
+
+### Changed
+
+- Faster `symbols` on large codebases (rename candidates bucketed by length), globs compiled once, no TypeScript compiler load in repositories without JS or TS sources, and Node's compile cache enabled for the CLI.
+
 ## [0.1.0]
 
 First public release.
