@@ -184,32 +184,37 @@ Generated sections can be skipped with `ignoreRegions`: each HTML comment matchi
 ctxtruth check [paths...] [options]
 ```
 
-| Option              | Description                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `paths...`          | Files or directories to check, relative to the current directory.                                                                                                                    |
-| `--format <format>` | `text`, `json`, `sarif`, `markdown` or `agent`. Default `text`, or `agent` when a coding agent runs it.                                                                              |
-| `--base <ref>`      | Git ref to compare with. Defaults to the pull request base on GitHub Actions.                                                                                                        |
-| `--new-only`        | Only report findings introduced since the merge base with `--base`.                                                                                                                  |
-| `--changed-only`    | Only check claims in docs, or about files, changed since `--base` (trades recall).                                                                                                   |
-| `--output <file>`   | Write the report to a file instead of stdout.                                                                                                                                        |
-| `--sarif <file>`    | Also write a SARIF report to this file.                                                                                                                                              |
-| `--link-base <url>` | URL prefix for file links in the markdown report.                                                                                                                                    |
-| `--config <path>`   | Use this config file instead of searching the root.                                                                                                                                  |
-| `--root <dir>`      | Repository root. Defaults to the current directory.                                                                                                                                  |
-| `--fail-on <level>` | `error`, `warning` or `none`. Overrides the config file.                                                                                                                             |
-| `--untrusted`       | Never import code from the repository: a `ctxtruth.config.{ts,mts,mjs,js}` is skipped (an explicit one is an error) and config `plugins` are ignored. Also on `blame` and `history`. |
-| `--checks <ids>`    | Run only these checks (comma-separated built-in or plugin ids); the others are off for this run.                                                                                     |
-| `--fast`            | Skip `symbols` and `snippets`, the checks that load the TypeScript compiler (see [the benchmark](bench/perf/README.md)).                                                             |
-| `--verbose`         | Also list claims that were `unknown`, with the reason.                                                                                                                               |
-| `--no-color`        | Disable colour. Colour is also off when not a TTY, with `NO_COLOR`, or in JSON.                                                                                                      |
-| `--llm`             | Also run the model-judged semantic check (see [Semantic drift](#semantic-drift-opt-in)).                                                                                             |
-| `--llm-scope <s>`   | `changed` (default: sections about code changed since `--base`) or `all`.                                                                                                            |
-| `--max-cost <usd>`  | Budget for model calls, or `unlimited`. Default `1.00`; calls that could exceed it are skipped.                                                                                      |
-| `--fix`             | Ask a model for a proposed edit to each semantic finding (implies `--llm`). Nothing is written to the docs.                                                                          |
-| `--patch <file>`    | Write the proposed edits as a unified diff, validated with `git apply --check` (implies `--fix`).                                                                                    |
-| `--llm-dump <dir>`  | Debugging: write every prompt and response to this directory. Off by default.                                                                                                        |
+| Option              | Description                                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths...`          | Files or directories to check, relative to the current directory.                                                                                                                                    |
+| `--format <format>` | `text`, `json`, `sarif`, `markdown` or `agent`. Default `text`, or `agent` when a coding agent runs it.                                                                                              |
+| `--base <ref>`      | Git ref to compare with. Defaults to the pull request base on GitHub Actions.                                                                                                                        |
+| `--new-only`        | Only report findings introduced since the merge base with `--base`.                                                                                                                                  |
+| `--changed-only`    | Only check claims in docs, or about files, changed since `--base` (trades recall).                                                                                                                   |
+| `--output <file>`   | Write the report to a file instead of stdout.                                                                                                                                                        |
+| `--sarif <file>`    | Also write a SARIF report to this file.                                                                                                                                                              |
+| `--link-base <url>` | URL prefix for file links in the markdown report.                                                                                                                                                    |
+| `--config <path>`   | Use this config file instead of searching the root.                                                                                                                                                  |
+| `--root <dir>`      | Repository root. Defaults to the current directory.                                                                                                                                                  |
+| `--fail-on <level>` | `error`, `warning` or `none`. Overrides the config file.                                                                                                                                             |
+| `--untrusted`       | Never import code from the repository: a `ctxtruth.config.{ts,mts,mjs,js}` is skipped (an explicit one is an error) and config `plugins` are ignored. Also on `blame` and `history`.                 |
+| `--checks <ids>`    | Run only these checks (comma-separated built-in or plugin ids); the others are off for this run.                                                                                                     |
+| `--fast`            | Skip `symbols` and `snippets`, the checks that load the TypeScript compiler (see [the benchmark](bench/perf/README.md)).                                                                             |
+| `--hook`            | Run as a coding agent hook: read the hook JSON on stdin, check the edited doc or the docs changed since `HEAD`, print findings on stderr and exit 2 (see [Coding agent hooks](#coding-agent-hooks)). |
+| `--verbose`         | Also list claims that were `unknown`, with the reason.                                                                                                                                               |
+| `--no-color`        | Disable colour. Colour is also off when not a TTY, with `NO_COLOR`, or in JSON.                                                                                                                      |
+| `--llm`             | Also run the model-judged semantic check (see [Semantic drift](#semantic-drift-opt-in)).                                                                                                             |
+| `--llm-scope <s>`   | `changed` (default: sections about code changed since `--base`) or `all`.                                                                                                                            |
+| `--max-cost <usd>`  | Budget for model calls, or `unlimited`. Default `1.00`; calls that could exceed it are skipped.                                                                                                      |
+| `--fix`             | Ask a model for a proposed edit to each semantic finding (implies `--llm`). Nothing is written to the docs.                                                                                          |
+| `--patch <file>`    | Write the proposed edits as a unified diff, validated with `git apply --check` (implies `--fix`).                                                                                                    |
+| `--llm-dump <dir>`  | Debugging: write every prompt and response to this directory. Off by default.                                                                                                                        |
 
 `FORCE_COLOR` (anything but `0`) forces colour on.
+
+### Coding agent hooks
+
+`check --hook` runs as a Claude Code or Codex hook: it reads the hook payload on stdin, checks the doc the agent just edited (or, when the agent stops, the docs changed since `HEAD`), and exits 2 with the stale claims on stderr so the agent fixes them. See [docs/agents.md](docs/agents.md) for the settings, a git hook for other agents, and a skill.
 
 ### `ctxtruth blame`
 

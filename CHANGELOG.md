@@ -5,6 +5,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- `check --hook` for Claude Code and Codex hooks: reads the hook payload on stdin, checks the edited doc (`PostToolUse`, including Codex `apply_patch`) or the docs changed since `HEAD` (`Stop`), and exits 2 with the `agent` report on stderr on findings, 0 otherwise, 1 when the hook itself fails. [docs/agents.md](docs/agents.md) has the settings, a git hook for other agents and a skill.
+
 ### Changed
 
 - Plans, specs, analyses, research notes, dated notes and `archive/` dirs are skipped by the default targets, like decision records: `plans/`, `specs/`, `analysis/`, `research/`, `proposals/` and `rfcs/` dirs, and `*-plan.md`, `ROADMAP.md` or `2026-06-24-*.md` files.

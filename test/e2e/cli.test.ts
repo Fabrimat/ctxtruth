@@ -270,6 +270,46 @@ describe('ctxtruth check', () => {
     });
   });
 
+  describe('--hook', () => {
+    const hook = (payload: unknown, extra: string[] = []) =>
+      run(['check', '--hook', '--fast', '--root', drift, ...extra], {
+        cwd: drift,
+        stdin: () => Promise.resolve(JSON.stringify(payload)),
+      });
+
+    it('reports the edited doc on stderr and exits 2 when it drifted', async () => {
+      const { code, out, err } = await hook({
+        tool_input: { file_path: join(drift, 'docs/guide.md') },
+      });
+      expect(code).toBe(2);
+      expect(out).toBe('');
+      expect(err).toContain('docs/guide.md:5:24 [error paths]');
+      expect(err).not.toContain('AGENTS.md');
+    });
+
+    it('exits 0 silently for a clean doc, a non-doc edit or a repeated stop', async () => {
+      for (const payload of [
+        { tool_input: { file_path: join(clean, 'AGENTS.md') } },
+        { tool_input: { file_path: join(drift, 'src/config.ts') } },
+        { hook_event_name: 'Stop', stop_hook_active: true },
+      ]) {
+        const root = payload.tool_input?.file_path.startsWith(clean) ? clean : drift;
+        const r = await run(['check', '--hook', '--root', root], {
+          cwd: root,
+          stdin: () => Promise.resolve(JSON.stringify(payload)),
+        });
+        expect([r.code, r.out, r.err]).toEqual([0, '', '']);
+      }
+    });
+
+    it('exits 1, never 2, when the hook itself fails', async () => {
+      const r = await run(['check', '--hook'], { stdin: () => Promise.resolve('not json') });
+      expect(r.code).toBe(1);
+      const bad = await hook({ tool_input: { file_path: 'docs/guide.md' } }, ['--checks', 'nope']);
+      expect(bad.code).toBe(1);
+    });
+  });
+
   it('exits 2 when --changed-only or --new-only has no base ref', async () => {
     for (const flag of ['--changed-only', '--new-only']) {
       const { code, err } = await run(['check', '--root', drift, flag]);
