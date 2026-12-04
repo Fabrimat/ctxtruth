@@ -44,7 +44,8 @@ function configFor(only: string | undefined): string {
 interface Sample {
   ms: number;
   rssMb: number;
-  exit: number | null;
+  /** Exit code, or the signal that killed the process (e.g. `SIGABRT` when out of memory). */
+  exit: number | string;
 }
 
 function once(root: string, extra: string[]): Sample {
@@ -59,7 +60,7 @@ function once(root: string, extra: string[]): Sample {
   );
   const ms = performance.now() - started;
   const rss = /@@rss (\d+)/.exec(r.stderr ?? '');
-  return { ms, rssMb: rss ? Number(rss[1]) / 1024 : NaN, exit: r.status };
+  return { ms, rssMb: rss ? Number(rss[1]) / 1024 : NaN, exit: r.status ?? r.signal ?? 'unknown' };
 }
 
 const median = (xs: number[]): number => {
@@ -74,7 +75,7 @@ interface Row {
   ms: number;
   rssMb: number;
   /** Exit codes seen: 0/1 are normal, anything else (e.g. a crash) is reported as-is. */
-  exits: (number | null)[];
+  exits: (number | string)[];
 }
 
 function measure(root: string, variant: string, extra: string[]): Row {
@@ -84,7 +85,7 @@ function measure(root: string, variant: string, extra: string[]): Row {
     repo: basename(root),
     variant,
     ms: Math.round(median(samples.map((s) => s.ms))),
-    rssMb: Math.round(median(samples.map((s) => s.rssMb))),
+    rssMb: Math.round(median(samples.map((s) => s.rssMb))), // NaN when the process crashed
     exits: [...new Set(samples.map((s) => s.exit))],
   };
 }
