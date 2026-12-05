@@ -2,8 +2,9 @@ import { posix } from 'node:path';
 import { globToRegExp } from '../index/glob.js';
 import { closest } from '../util/distance.js';
 import { provider } from './commands.js';
+import { TOOL_PMS, verifyTools } from './tools.js';
 import type { Check, CheckContext, CheckResult, Claim, PackageInfo } from '../types.js';
-import { docDir, fail, packageJsonPath, pass, unknown } from './result.js';
+import { docDir, fail, inSkill, packageJsonPath, pass, unknown } from './result.js';
 
 function matchFilter(filter: string, all: PackageInfo[]): PackageInfo[] {
   const f = filter
@@ -52,84 +53,95 @@ function targets(claim: Claim, ctx: CheckContext): PackageInfo[] | CheckResult {
 export const scriptsCheck: Check = {
   id: 'scripts',
   kinds: ['script'],
-  run(claims, ctx) {
-    const { all } = ctx.index.packages;
-    return claims.map((claim) => {
-      if (!ctx.index.files.hasFile('package.json')) {
-        return unknown(claim, 'scripts', 'no package.json');
-      }
-      const target = targets(claim, ctx);
-      if (!Array.isArray(target)) return target;
-      const name = claim.value;
-      const owner = target.find((p) => Object.hasOwn(p.scripts, name));
-      if (owner) return pass(claim, 'scripts', [packageJsonPath(owner.dir)]);
+  async run(claims, ctx) {
+    const isTool = (c: Claim) => TOOL_PMS.has(c.meta?.pm ?? '');
+    const tools = claims.filter(isTool);
+    const verdicts = new Map<Claim, CheckResult>();
+    const checked = tools.length > 0 ? await verifyTools(tools, ctx) : [];
+    tools.forEach((c, i) => verdicts.set(c, checked[i] as CheckResult));
+    const npm = packageScripts(
+      claims.filter((c) => !isTool(c)),
+      ctx,
+    );
+    let n = 0;
+    return claims.map((c) => {
+      const r = verdicts.get(c) ?? (npm[n++] as CheckResult);
+      // A skill's commands may run in the project it describes or scaffolds; only a command that
+      // names a workspace package (`pnpm --filter @acme/db`, `pnpm -C packages/db`) is sure.
+      return c.meta?.filter !== undefined || c.meta?.dir !== undefined ? r : inSkill(r);
+    });
+  },
+};
 
-      const first = packageJsonPath(target[0]?.dir ?? '');
-      // A doc in a subpackage often means "from the repo root"; only an explicit target is sure.
-      const { filter, dir } = claim.meta ?? {};
-      const root = ctx.index.packages.root;
-      if (filter === undefined && dir === undefined && Object.hasOwn(root.scripts, name)) {
-        return unknown(claim, 'scripts', 'defined in the root package; may be run from the root', [
-          'package.json',
-        ]);
+/** `npm`, `pnpm`, `yarn` and `bun` scripts against the `package.json` files of the workspace. */
+function packageScripts(claims: readonly Claim[], ctx: CheckContext): CheckResult[] {
+  const { all } = ctx.index.packages;
+  return claims.map((claim) => {
+    if (!ctx.index.files.hasFile('package.json')) {
+      return unknown(claim, 'scripts', 'no package.json');
+    }
+    const target = targets(claim, ctx);
+    if (!Array.isArray(target)) return target;
+    const name = claim.value;
+    const owner = target.find((p) => Object.hasOwn(p.scripts, name));
+    if (owner) return pass(claim, 'scripts', [packageJsonPath(owner.dir)]);
+
+    const first = packageJsonPath(target[0]?.dir ?? '');
+    // A doc in a subpackage often means "from the repo root"; only an explicit target is sure.
+    const { filter, dir } = claim.meta ?? {};
+    const root = ctx.index.packages.root;
+    if (filter === undefined && dir === undefined && Object.hasOwn(root.scripts, name)) {
+      return unknown(claim, 'scripts', 'defined in the root package; may be run from the root', [
+        'package.json',
+      ]);
+    }
+    const others = all.filter((p) => !target.includes(p) && Object.hasOwn(p.scripts, name));
+    const [other] = others;
+    if (other) {
+      const where = packageJsonPath(other.dir);
+      // Only defined below the doc's package (`packages/ai`): docs say "run it from there".
+      const base = target[0]?.dir ?? '';
+      const below = others.every((p) => base === '' || p.dir.startsWith(`${base}/`));
+      if (filter === undefined && dir === undefined && claim.meta?.recursive !== 'true' && below) {
+        return unknown(claim, 'scripts', `defined in \`${where}\`; may be run from there`, [where]);
       }
-      const others = all.filter((p) => !target.includes(p) && Object.hasOwn(p.scripts, name));
-      const [other] = others;
-      if (other) {
-        const where = packageJsonPath(other.dir);
-        // Only defined below the doc's package (`packages/ai`): docs say "run it from there".
-        const base = target[0]?.dir ?? '';
-        const below = others.every((p) => base === '' || p.dir.startsWith(`${base}/`));
-        if (
-          filter === undefined &&
-          dir === undefined &&
-          claim.meta?.recursive !== 'true' &&
-          below
-        ) {
-          return unknown(claim, 'scripts', `defined in \`${where}\`; may be run from there`, [
-            where,
-          ]);
-        }
-        // A fence's `cd` is followed line by line, but its prose may switch terminals.
-        if (claim.meta?.cd === 'true') {
-          return unknown(claim, 'scripts', `defined in \`${where}\`; may be run from there`, [
-            where,
-          ]);
-        }
-        return fail(
-          claim,
-          'scripts',
-          'warning',
-          `Script \`${name}\` is not defined in \`${first}\` (it is defined in \`${where}\`)`,
-          [first],
-        );
-      }
-      const near = closest(
-        name,
-        target.flatMap((p) => Object.keys(p.scripts)),
-        2,
-      );
-      // `pnpm vitest` / `yarn vitest` without such a script run the dependency's binary.
-      if (claim.meta?.['implicit'] === 'true') {
-        const pkg = provider(name, all);
-        if (pkg) return pass(claim, 'scripts', [packageJsonPath(pkg.dir)]);
-        // A past commit has no installed binaries; a near script name still points at a typo.
-        if (ctx.index.depsRoot !== undefined && near === undefined) {
-          return unknown(
-            claim,
-            'scripts',
-            'no script; may be a binary not installed at a past commit',
-          );
-        }
+      // A fence's `cd` is followed line by line, but its prose may switch terminals.
+      if (claim.meta?.cd === 'true') {
+        return unknown(claim, 'scripts', `defined in \`${where}\`; may be run from there`, [where]);
       }
       return fail(
         claim,
         'scripts',
-        ctx.severity,
-        `Script \`${name}\` is not defined in \`${first}\`${near ? ` (did you mean \`${near}\`?)` : ''}`,
+        'warning',
+        `Script \`${name}\` is not defined in \`${first}\` (it is defined in \`${where}\`)`,
         [first],
-        near,
       );
-    });
-  },
-};
+    }
+    const near = closest(
+      name,
+      target.flatMap((p) => Object.keys(p.scripts)),
+      2,
+    );
+    // `pnpm vitest` / `yarn vitest` without such a script run the dependency's binary.
+    if (claim.meta?.['implicit'] === 'true') {
+      const pkg = provider(name, all);
+      if (pkg) return pass(claim, 'scripts', [packageJsonPath(pkg.dir)]);
+      // A past commit has no installed binaries; a near script name still points at a typo.
+      if (ctx.index.depsRoot !== undefined && near === undefined) {
+        return unknown(
+          claim,
+          'scripts',
+          'no script; may be a binary not installed at a past commit',
+        );
+      }
+    }
+    return fail(
+      claim,
+      'scripts',
+      ctx.severity,
+      `Script \`${name}\` is not defined in \`${first}\`${near ? ` (did you mean \`${near}\`?)` : ''}`,
+      [first],
+      near,
+    );
+  });
+}

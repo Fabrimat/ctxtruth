@@ -92,6 +92,8 @@ function measure(root: string, variant: string, extra: string[]): Row {
 
 const variants: [string, string[]][] = [
   ['full', ['--fail-on', 'none']],
+  // `--fast` exists from the performance work on; an older build exits 2 here.
+  ['fast', ['--fail-on', 'none', '--fast']],
   ['index + parse', ['--config', configFor(undefined)]],
   ...CHECKS.map((c): [string, string[]] => [c, ['--config', configFor(c)]]),
 ];

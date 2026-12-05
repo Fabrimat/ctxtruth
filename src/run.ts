@@ -58,6 +58,10 @@ export interface CheckOptions {
   newOnly?: boolean;
   /** The repository is untrusted: never import its config or plugin code. */
   untrusted?: boolean;
+  /** Run only these checks (built-in or plugin ids); the others are off for this run. */
+  checks?: string[];
+  /** Skip the checks that load the TypeScript compiler (`symbols`, `snippets`). */
+  fast?: boolean;
   /** Model-judged checks (`--llm`). Absent: no model is called and no SDK is loaded. */
   llm?: LlmOptions;
   /** Receives non-fatal configuration warnings (e.g. a rule for a plugin that is not loaded). */
@@ -156,17 +160,25 @@ export async function collectClaims(
     const site = siteOf(f, index.sites);
     const skip = site ? { dir: site.dir, reason: `${site.kind} site` } : historyOf(f);
     if (skip === undefined) return true;
-    const s = skipped.get(skip.dir) ?? { ...skip, files: 0 };
+    const key = `${skip.dir}\0${skip.reason}`;
+    const s = skipped.get(key) ?? { ...skip, files: 0 };
     s.files++;
-    skipped.set(skip.dir, s);
+    skipped.set(key, s);
     return false;
   });
   const claims: Claim[] = [];
+  const readable: string[] = [];
   for (const file of docFiles) {
-    const text = await readFile(join(index.root, file), 'utf8');
+    let text: string;
+    try {
+      text = await readFile(join(index.root, file), 'utf8');
+    } catch {
+      continue; // a dangling symlink or an unreadable file: nothing to check
+    }
+    readable.push(file);
     claims.push(...parseMarkdown(text, file, parse));
   }
-  return { claims, docFiles, skipped: [...skipped.values()] };
+  return { claims, docFiles: readable, skipped: [...skipped.values()] };
 }
 
 /** Runs every enabled check on `claims`, which may come from another commit than `index`. */
@@ -211,8 +223,27 @@ export interface CheckOutput {
   descriptions: Record<string, string>;
 }
 
+/** Checks that load the TypeScript compiler; `--fast` skips them. */
+export const SLOW_CHECKS: readonly string[] = ['symbols', 'snippets'];
+
+/** Turns off the checks `--checks` leaves out and, with `--fast`, the slow ones. */
+export function selectChecks(loaded: Loaded, opts: Pick<CheckOptions, 'checks' | 'fast'>): Loaded {
+  if (opts.checks === undefined && !opts.fast) return loaded;
+  const known = [...loaded.checks.map((c) => c.id), 'semantic'];
+  for (const id of opts.checks ?? []) {
+    if (!known.includes(id))
+      throw new Error(`unknown check \`${id}\` (known: ${known.join(', ')})`);
+  }
+  const rules = { ...loaded.config.rules };
+  for (const id of known) {
+    const left = opts.checks !== undefined && !opts.checks.includes(id);
+    if (left || (opts.fast && SLOW_CHECKS.includes(id))) rules[id] = 'off';
+  }
+  return { ...loaded, config: { ...loaded.config, rules } };
+}
+
 export async function check(opts: CheckOptions): Promise<CheckOutput> {
-  return checkLoaded(opts, await load(resolve(opts.root), opts));
+  return checkLoaded(opts, selectChecks(await load(resolve(opts.root), opts), opts));
 }
 
 /** `check` with an already-loaded config (blame reuses it for its probes). */

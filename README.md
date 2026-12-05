@@ -4,7 +4,7 @@ Catch drift between your code and the docs AI agents read.
 
 <!-- ctxtruth-ignore -->
 
-AI coding agents trust `AGENTS.md`, `CLAUDE.md`, Cursor rules, the README and `docs/` as ground truth.
+AI coding agents trust `AGENTS.md`, `CLAUDE.md`, Cursor rules, skills, the README and `docs/` as ground truth.
 Code moves on, the docs do not, and the agent confidently runs scripts that were deleted and edits files that were renamed.
 `ctxtruth` checks every verifiable claim in those files against the repository and reports the ones that are no longer true.
 
@@ -31,7 +31,7 @@ pnpm exec ctxtruth check
 
 It needs Node.js 22.18 or later and reads the repository in the current directory (or `--root`).
 Inside a git repository it only looks at files git knows about, so ignored build output is never scanned.
-It never writes files.
+It never writes to the repository. The CLI keeps Node.js's compile cache in the OS temp dir (`NODE_DISABLE_COMPILE_CACHE=1` turns it off).
 
 ### GitHub Action
 
@@ -88,14 +88,14 @@ These numbers are in-sample: the precision rules were developed against these sa
 
 ## What it checks
 
-| Check      | Status | What it verifies                                                                          |
-| ---------- | ------ | ----------------------------------------------------------------------------------------- |
-| `paths`    | M1     | Files and directories mentioned in inline code and links exist. Suggests renames/moves.   |
-| `scripts`  | M1     | Script names used with `npm`, `pnpm`, `yarn` and `bun` exist in the right `package.json`. |
-| `commands` | M1     | Binaries run with `pnpm exec` are installed (a missing bare binary may be a global tool). |
-| `symbols`  | M2     | Functions, classes and members named in inline code exist. Suggests renamed symbols.      |
-| `snippets` | M2     | `ts`/`tsx` code blocks still type-check against the code they import.                     |
-| `versions` | M2     | `pkg@version` mentions match the installed version, the lockfile or `package.json`.       |
+| Check      | Status | What it verifies                                                                                                                                                                                                                                  |
+| ---------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths`    | M1     | Files and directories mentioned in inline code and links exist. Suggests renames/moves.                                                                                                                                                           |
+| `scripts`  | M1     | Script names used with `npm`, `pnpm`, `yarn` and `bun` exist in the right `package.json`; tasks, targets and recipes of mise, make, just, cargo, deno, uv and poetry exist in their config; Regolith profiles and filters exist in `config.json`. |
+| `commands` | M1     | Binaries run with `pnpm exec` are installed (a missing bare binary may be a global tool).                                                                                                                                                         |
+| `symbols`  | M2     | Functions, classes and members named in inline code exist. Suggests renamed symbols.                                                                                                                                                              |
+| `snippets` | M2     | `ts`/`tsx` code blocks still type-check against the code they import.                                                                                                                                                                             |
+| `versions` | M2     | `pkg@version` mentions match the installed version, the lockfile or `package.json`.                                                                                                                                                               |
 
 Plugins add checks for claims ctxtruth does not know about, such as your own CLI's commands or ids from a content index: see [docs/plugins.md](docs/plugins.md).
 
@@ -105,9 +105,11 @@ Monorepos are understood: a script is looked up in the nearest package, workspac
 
 `ctxtruth` parses Markdown properly rather than grepping it, and only treats something as a claim when it has a clear shape.
 
-- **Inline code** that looks like a path (it has an extension or a slash) becomes a path claim. Inline `npm`, `pnpm`, `yarn`, `bun` and `npx` commands become script claims.
+- **Inline code** that looks like a path (it has an extension or a slash) becomes a path claim. Inline `npm`, `pnpm`, `yarn`, `bun` and `npx` commands become script claims, and so do the tool commands listed below.
 - **Links and images** with a relative target become path claims, resolved against the document's own directory first, then the repo root. URLs and anchors are ignored.
 - **Shell fences** (`sh`, `bash`, `shell`, `zsh`, `console`) are split into commands. Package-manager invocations become script claims and the first binary of other commands becomes a command claim. Line continuations and `&&` chains are handled.
+- **Other ecosystems:** `mise run <task>`, `make <target>`, `just <recipe>`, `deno task <task>`, `uv run <script>` and `poetry run <script>` become script claims; `cargo` commands give claims for `-p <package>`, `--bin`, `--example` and `--features`; relative package paths of `go run|build|test` and files run by `uv run`, `deno run` or `cargo install --path` become path claims.
+- **Regolith** (Minecraft Bedrock add-ons): `regolith run <profile>` and `regolith watch <profile>` are checked against the profiles of the project's `config.json`, and `regolith apply-filter <filter>` against its filter definitions. A lowercase name in prose followed by "filter" or "profile" (the `texture_list` filter) is reported only when it looks like a rename of a defined one. Pack and data paths are ordinary path claims. Bedrock identifiers (`namespace:name`) are not checked: filters generate pack files at build time, so a missing identifier is no proof of drift.
 - **Inline code** shaped like a symbol (`createUser()`, `UserService.find`, `new Client()`, or a camelCase/PascalCase name) becomes a symbol claim; `zod@4`-style mentions and `pnpm add pkg@range` arguments become version claims.
 - **TypeScript fences** (`ts`, `typescript`, `tsx`, `mts`, `cts`) become snippet claims. Add `ignore` to the fence info (` ```ts ignore `) or a `ctxtruth-ignore` comment to skip pseudo-code.
 - **Plain prose** is only scanned when `prose` is enabled, because it is noisy.
@@ -117,11 +119,15 @@ Some claims cannot be verified and are reported as `unknown`, not as failures. T
 
 - _Weak paths_ such as `react-dom/client` or `origin/main` have no extension, trailing slash or leading `./`, so they are often not paths at all. They are only checked when their first segment is a real directory.
 - _Gitignored paths_ such as build output do not have to exist in a fresh checkout.
+- _Past locations_ such as "moved the Dockerfile from `ops/Dockerfile`" or "formerly `lib/`" are named as history, not as current paths.
+- _Removed, optional and placeholder paths_ such as "`packages/ui/src/scss/` has been removed", "`docs/flags.md` if it exists" or `ComponentName/` are not current paths. A `.js` path on a line about imports passes when its `.ts` source exists (TypeScript's ESM specifiers).
+- _Skills_ often describe another project: a generic skill, one copied from another repository, or the app the skill scaffolds. A missing path in a skill fails only when its parent is a specific dir of the repository at least two levels deep (`.github/workflows/`) or a dir of the skill named by a Markdown link; scripts, `pnpm exec` binaries, symbols and versions a skill names but the repository lacks are `unknown`, unless the command names a workspace package. See [docs/agents.md](docs/agents.md#as-a-skill).
 - _System binaries_ such as `git` or `curl` are not project dependencies.
 - _Paths outside the repository_ cannot be checked.
 - _Symbols that are not in the repository_ (globals, imports from packages, framework hooks) cannot be told apart from deleted ones, so a missing symbol is only reported when there is evidence of a rename: a close match in the codebase. A missing member of a class or object the repository defines is always reported.
-- _Snippets_ only fail on a small set of type errors that mean drift: a missing export, property or module, or a wrong argument count or type. Undeclared variables and other partial-snippet noise are ignored, and code that does not parse is `unknown`.
+- _Snippets_ only fail on a small set of type errors that mean drift: a missing export, property or module, or a wrong argument count or type. Undeclared variables and other partial-snippet noise are ignored, and code that does not parse is `unknown`. A missing export of a module that re-exports a package wholesale (`export * from '@prisma/client'`) is `unknown`, since generated or uninstalled code provides those names; Prisma schema models are indexed as symbols.
 - _Versions_ of packages no `package.json` declares are not checked.
+- _Tool names_ are only reported when the tool's config is complete in the checkout: a Makefile with an `include`, pattern rules or computed targets, a justfile with `import` or `mod`, a mise config with task `includes`, or a target that make could build from a file by an implicit rule makes a missing name `unknown`. A name defined in another dir's config is `unknown` (it may be run from there), a `cargo -p` that names a dependency is `unknown`, and `uv run`/`poetry run` names that are not project scripts are `unknown`, since they may be a dependency's command or anything on `PATH`.
 
 Precision comes first: when in doubt, a claim is `unknown`, never a finding.
 
@@ -154,7 +160,7 @@ All options and their defaults:
 
 <!-- ctxtruth-ignore -->
 
-Default `targets`: any `AGENTS.md` and `CLAUDE.md` (at any depth), Cursor rules (`.md` and `.mdc` files under the Cursor rules directory), the Copilot instructions file under the GitHub directory, the root README and everything in `docs/`. When `targets` is not set, the pages of a documentation site (a dir with a VitePress, VuePress, Docusaurus, MkDocs, mdBook, Starlight, Jekyll, Nuxt Content or Mintlify marker, a TanStack-style `config.json` navigation, an `index.mdx` home page, or a docs package that depends on a site generator) are skipped, since they describe the users' projects rather than the repository, and so are decision records, release notes and blog posts, which describe the code as it was; its agent files are still checked, and the report lists every skipped dir. Set `targets` to check a site.
+Default `targets`: any `AGENTS.md` and `CLAUDE.md` (at any depth), Cursor rules (`.md` and `.mdc` files under the Cursor rules directory), the Copilot instructions file under the GitHub directory, skills (any `SKILL.md` under `.claude/skills/`, `.agents/skills/` or `.codex/skills/`, at any depth), the root README and everything in `docs/`. When `targets` is not set, the pages of a documentation site (a dir with a VitePress, VuePress, Docusaurus, MkDocs, mdBook, Starlight, Jekyll, Nuxt Content or Mintlify marker, a TanStack-style `config.json` navigation, an `index.mdx` home page, or a docs package that depends on a site generator) are skipped, since they describe the users' projects rather than the repository, and so are decision records, release notes, blog posts and `archive/` dirs, which describe the code as it was, and plans, specs, analyses and dated notes (a `plans/`, `specs/`, `analysis/` or `research/` dir, a `phase5-plan.md`, `ROADMAP.md` or `2026-06-24-design.md` file), which describe it as it was meant to be; its agent files are still checked, and the report lists every skipped dir. Set `targets` to check a site.
 
 Default `rules`: `paths` and `scripts` are `error`; `commands`, `symbols` and `versions` are `warning`; `snippets` is `error`.
 
@@ -180,30 +186,37 @@ Generated sections can be skipped with `ignoreRegions`: each HTML comment matchi
 ctxtruth check [paths...] [options]
 ```
 
-| Option              | Description                                                                                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `paths...`          | Files or directories to check, relative to the current directory.                                                                                                                    |
-| `--format <format>` | `text`, `json`, `sarif`, `markdown` or `agent`. Default `text`, or `agent` when a coding agent runs it.                                                                              |
-| `--base <ref>`      | Git ref to compare with. Defaults to the pull request base on GitHub Actions.                                                                                                        |
-| `--new-only`        | Only report findings introduced since the merge base with `--base`.                                                                                                                  |
-| `--changed-only`    | Only check claims in docs, or about files, changed since `--base` (trades recall).                                                                                                   |
-| `--output <file>`   | Write the report to a file instead of stdout.                                                                                                                                        |
-| `--sarif <file>`    | Also write a SARIF report to this file.                                                                                                                                              |
-| `--link-base <url>` | URL prefix for file links in the markdown report.                                                                                                                                    |
-| `--config <path>`   | Use this config file instead of searching the root.                                                                                                                                  |
-| `--root <dir>`      | Repository root. Defaults to the current directory.                                                                                                                                  |
-| `--fail-on <level>` | `error`, `warning` or `none`. Overrides the config file.                                                                                                                             |
-| `--untrusted`       | Never import code from the repository: a `ctxtruth.config.{ts,mts,mjs,js}` is skipped (an explicit one is an error) and config `plugins` are ignored. Also on `blame` and `history`. |
-| `--verbose`         | Also list claims that were `unknown`, with the reason.                                                                                                                               |
-| `--no-color`        | Disable colour. Colour is also off when not a TTY, with `NO_COLOR`, or in JSON.                                                                                                      |
-| `--llm`             | Also run the model-judged semantic check (see [Semantic drift](#semantic-drift-opt-in)).                                                                                             |
-| `--llm-scope <s>`   | `changed` (default: sections about code changed since `--base`) or `all`.                                                                                                            |
-| `--max-cost <usd>`  | Budget for model calls, or `unlimited`. Default `1.00`; calls that could exceed it are skipped.                                                                                      |
-| `--fix`             | Ask a model for a proposed edit to each semantic finding (implies `--llm`). Nothing is written to the docs.                                                                          |
-| `--patch <file>`    | Write the proposed edits as a unified diff, validated with `git apply --check` (implies `--fix`).                                                                                    |
-| `--llm-dump <dir>`  | Debugging: write every prompt and response to this directory. Off by default.                                                                                                        |
+| Option              | Description                                                                                                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `paths...`          | Files or directories to check, relative to the current directory.                                                                                                                                    |
+| `--format <format>` | `text`, `json`, `sarif`, `markdown` or `agent`. Default `text`, or `agent` when a coding agent runs it.                                                                                              |
+| `--base <ref>`      | Git ref to compare with. Defaults to the pull request base on GitHub Actions.                                                                                                                        |
+| `--new-only`        | Only report findings introduced since the merge base with `--base`.                                                                                                                                  |
+| `--changed-only`    | Only check claims in docs, or about files, changed since `--base` (trades recall).                                                                                                                   |
+| `--output <file>`   | Write the report to a file instead of stdout.                                                                                                                                                        |
+| `--sarif <file>`    | Also write a SARIF report to this file.                                                                                                                                                              |
+| `--link-base <url>` | URL prefix for file links in the markdown report.                                                                                                                                                    |
+| `--config <path>`   | Use this config file instead of searching the root.                                                                                                                                                  |
+| `--root <dir>`      | Repository root. Defaults to the current directory.                                                                                                                                                  |
+| `--fail-on <level>` | `error`, `warning` or `none`. Overrides the config file.                                                                                                                                             |
+| `--untrusted`       | Never import code from the repository: a `ctxtruth.config.{ts,mts,mjs,js}` is skipped (an explicit one is an error) and config `plugins` are ignored. Also on `blame` and `history`.                 |
+| `--checks <ids>`    | Run only these checks (comma-separated built-in or plugin ids); the others are off for this run.                                                                                                     |
+| `--fast`            | Skip `symbols` and `snippets`, the checks that load the TypeScript compiler (see [the benchmark](bench/perf/README.md)).                                                                             |
+| `--hook`            | Run as a coding agent hook: read the hook JSON on stdin, check the edited doc or the docs changed since `HEAD`, print findings on stderr and exit 2 (see [Coding agent hooks](#coding-agent-hooks)). |
+| `--verbose`         | Also list claims that were `unknown`, with the reason.                                                                                                                                               |
+| `--no-color`        | Disable colour. Colour is also off when not a TTY, with `NO_COLOR`, or in JSON.                                                                                                                      |
+| `--llm`             | Also run the model-judged semantic check (see [Semantic drift](#semantic-drift-opt-in)).                                                                                                             |
+| `--llm-scope <s>`   | `changed` (default: sections about code changed since `--base`) or `all`.                                                                                                                            |
+| `--max-cost <usd>`  | Budget for model calls, or `unlimited`. Default `1.00`; calls that could exceed it are skipped.                                                                                                      |
+| `--fix`             | Ask a model for a proposed edit to each semantic finding (implies `--llm`). Nothing is written to the docs.                                                                                          |
+| `--patch <file>`    | Write the proposed edits as a unified diff, validated with `git apply --check` (implies `--fix`).                                                                                                    |
+| `--llm-dump <dir>`  | Debugging: write every prompt and response to this directory. Off by default.                                                                                                                        |
 
 `FORCE_COLOR` (anything but `0`) forces colour on.
+
+### Coding agent hooks
+
+`check --hook` runs as a Claude Code or Codex hook: it reads the hook payload on stdin, checks the doc the agent just edited (or, when the agent stops, the docs changed since `HEAD`), and exits 2 with the stale claims on stderr so the agent fixes them. See [docs/agents.md](docs/agents.md) for the settings, a git hook for other agents, and a skill.
 
 ### `ctxtruth blame`
 

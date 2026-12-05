@@ -1,5 +1,6 @@
 export {
   AGENT_TARGETS,
+  SKILL_TARGETS,
   configSchema,
   DEFAULT_TARGETS,
   defaultConfig,

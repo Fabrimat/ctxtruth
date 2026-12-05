@@ -236,6 +236,95 @@ describe('ctxtruth check', () => {
     });
   });
 
+  describe('--checks and --fast', () => {
+    const checkIds = (out: string): string[] =>
+      [
+        ...new Set(
+          (JSON.parse(out) as { findings: { checkId: string }[] }).findings.map((f) => f.checkId),
+        ),
+      ].sort();
+
+    it('--checks runs only the named checks', async () => {
+      const { code, out } = await run([
+        'check',
+        '--root',
+        drift,
+        '--format',
+        'json',
+        '--checks',
+        'paths, scripts',
+      ]);
+      expect(code).toBe(1);
+      expect(checkIds(out)).toEqual(['paths', 'scripts']);
+    });
+
+    it('--fast skips symbols and snippets', async () => {
+      const { out } = await run(['check', '--root', drift, '--format', 'json', '--fast']);
+      expect(checkIds(out)).toEqual(['commands', 'paths', 'scripts', 'versions']);
+    });
+
+    it('exits 2 on an unknown check id', async () => {
+      const { code, err } = await run(['check', '--root', drift, '--checks', 'pahts']);
+      expect(code).toBe(2);
+      expect(err).toContain('unknown check `pahts`');
+    });
+  });
+
+  describe('--hook', () => {
+    const hook = (payload: unknown, extra: string[] = []) =>
+      run(['check', '--hook', '--fast', '--root', drift, ...extra], {
+        cwd: drift,
+        stdin: () => Promise.resolve(JSON.stringify(payload)),
+      });
+
+    it('reports the edited doc on stderr and exits 2 when it drifted', async () => {
+      const { code, out, err } = await hook({
+        tool_input: { file_path: join(drift, 'docs/guide.md') },
+      });
+      expect(code).toBe(2);
+      expect(out).toBe('');
+      expect(err).toContain('docs/guide.md:5:24 [error paths]');
+      expect(err).not.toContain('AGENTS.md');
+    });
+
+    it('checks an edited skill: drift in a project skill, silence for another project', async () => {
+      const skills = resolve(fixtures, 'skills');
+      const edit = (file: string) =>
+        run(['check', '--hook', '--fast', '--root', skills], {
+          cwd: skills,
+          stdin: () =>
+            Promise.resolve(JSON.stringify({ tool_input: { file_path: join(skills, file) } })),
+        });
+      const release = await edit('.claude/skills/release/SKILL.md');
+      expect(release.code).toBe(2);
+      expect(release.err).toContain('.claude/skills/release/SKILL.md:10:');
+      const scaffold = await edit('.agents/skills/scaffold-app/SKILL.md');
+      expect([scaffold.code, scaffold.err]).toEqual([0, '']);
+    });
+
+    it('exits 0 silently for a clean doc, a non-doc edit or a repeated stop', async () => {
+      for (const payload of [
+        { tool_input: { file_path: join(clean, 'AGENTS.md') } },
+        { tool_input: { file_path: join(drift, 'src/config.ts') } },
+        { hook_event_name: 'Stop', stop_hook_active: true },
+      ]) {
+        const root = payload.tool_input?.file_path.startsWith(clean) ? clean : drift;
+        const r = await run(['check', '--hook', '--root', root], {
+          cwd: root,
+          stdin: () => Promise.resolve(JSON.stringify(payload)),
+        });
+        expect([r.code, r.out, r.err]).toEqual([0, '', '']);
+      }
+    });
+
+    it('exits 1, never 2, when the hook itself fails', async () => {
+      const r = await run(['check', '--hook'], { stdin: () => Promise.resolve('not json') });
+      expect(r.code).toBe(1);
+      const bad = await hook({ tool_input: { file_path: 'docs/guide.md' } }, ['--checks', 'nope']);
+      expect(bad.code).toBe(1);
+    });
+  });
+
   it('exits 2 when --changed-only or --new-only has no base ref', async () => {
     for (const flag of ['--changed-only', '--new-only']) {
       const { code, err } = await run(['check', '--root', drift, flag]);

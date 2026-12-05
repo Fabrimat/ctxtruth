@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { enableCompileCache } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CommanderError, Command, InvalidArgumentError, Option } from 'commander';
@@ -12,6 +13,14 @@ export interface CliIO {
   cwd: string;
   isTTY: boolean;
   env: NodeJS.ProcessEnv;
+  /** Reads all of stdin (`--hook`). Defaults to the process stdin. */
+  stdin?: () => Promise<string>;
+}
+
+async function readStdin(): Promise<string> {
+  let text = '';
+  for await (const chunk of process.stdin) text += String(chunk);
+  return text;
 }
 
 type Format = 'text' | 'json' | 'sarif' | 'markdown' | 'agent';
@@ -35,8 +44,17 @@ interface CheckFlags {
   fix?: boolean;
   patch?: string;
   llmDump?: string;
+  checks?: string;
+  fast?: boolean;
+  hook?: boolean;
   color: boolean;
 }
+
+const splitIds = (v: string): string[] =>
+  v
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 
 function parseMaxCost(v: string): number | 'unlimited' {
   if (v === 'unlimited') return v;
@@ -123,6 +141,12 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         'lowest severity that fails the run (overrides config)',
       ).choices(['error', 'warning', 'none']),
     )
+    .option('--checks <ids>', 'comma-separated checks to run (default: every enabled check)')
+    .option('--fast', 'skip the checks that load the TypeScript compiler (symbols, snippets)')
+    .option(
+      '--hook',
+      'run as a coding agent hook: read the hook JSON on stdin, check the edited doc (or the docs changed in the working tree), report to stderr and exit 2 on findings',
+    )
     .option('--verbose', 'also list claims that could not be verified')
     .option('--llm', 'also judge doc sections against the code with a model (needs an API key)')
     .addOption(
@@ -141,7 +165,32 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     .option('--llm-dump <dir>', 'debug: write the prompts and responses of --llm to this directory')
     .option('--no-color', 'disable coloured output')
     .exitOverride()
-    .action(async (paths: string[], flags: CheckFlags) => {
+    .action(async (args: string[], flags: CheckFlags) => {
+      let paths = args;
+      if (flags.hook) {
+        if (flags.llm || flags.fix || flags.patch !== undefined) {
+          throw new Error('--hook cannot be combined with --llm, --fix or --patch');
+        }
+        try {
+          const { changedDocs, hookTarget } = await import('./hook.js');
+          const target = hookTarget(await (io.stdin ?? readStdin)());
+          const root = resolve(io.cwd, flags.root ?? '.');
+          const files =
+            target.kind === 'files'
+              ? target.files
+              : target.kind === 'changed'
+                ? await changedDocs(root)
+                : [];
+          // Nothing to check: stay silent, the agent goes on.
+          if (files.length === 0) return;
+          paths = [...args, ...files];
+        } catch (err) {
+          // A hook that fails must not block the agent: report and exit 1 (non-blocking).
+          io.stderr(`ctxtruth: ${err instanceof Error ? err.message : String(err)}\n`);
+          code = 1;
+          return;
+        }
+      }
       const fix = flags.fix === true || flags.patch !== undefined;
       const llm = flags.llm === true || fix;
       if (flags.llmDump !== undefined && !llm) {
@@ -162,6 +211,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
         ...(flags.newOnly && { newOnly: true }),
         onWarning,
         ...(flags.untrusted && { untrusted: true }),
+        ...(flags.checks !== undefined && { checks: splitIds(flags.checks) }),
+        ...(flags.fast && { fast: true }),
         ...(llm && {
           llm: {
             enabled: true as const,
@@ -174,6 +225,15 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
           },
         }),
       });
+      if (flags.hook) {
+        const failOn: Severity | 'none' = flags.failOn ?? config.failOn;
+        const failed = exceeds(report.summary.errors, report.summary.warnings, failOn);
+        // Exit 2 hands stderr to the agent (Claude Code hooks); a clean doc says nothing.
+        if (failed)
+          io.stderr(formatReport(report, 'agent', { color: false, verbose: false, descriptions }));
+        code = failed ? 2 : 0;
+        return;
+      }
       if (paths.length > 0 && report.files.length === 0) {
         // A typo in a CI path argument must not pass silently.
         io.stderr(`warning: no target documents matched ${paths.join(', ')}\n`);
@@ -275,10 +335,7 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
           ...(flags.config !== undefined && { configPath: resolve(io.cwd, flags.config) }),
           ...(flags.since !== undefined && { since: flags.since }),
           ...(flags.checks !== undefined && {
-            checks: flags.checks
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean),
+            checks: splitIds(flags.checks),
           }),
           ...(flags.repoName !== undefined && { repoName: flags.repoName }),
           onWarning,
@@ -302,12 +359,16 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       return err.exitCode === 0 ? 0 : 2;
     }
     io.stderr(`error: ${err instanceof Error ? err.message : String(err)}\n`);
-    return 2;
+    // In a hook, exit 2 would block the agent with an error that is not about its docs.
+    return argv.includes('--hook') ? 1 : 2;
   }
 }
 
 const entry = process.argv[1];
 if (entry !== undefined && pathToFileURL(realpathSync(entry)).href === import.meta.url) {
+  // Caches compiled modules (the TypeScript compiler above all) in the OS temp dir, as tsc does;
+  // NODE_DISABLE_COMPILE_CACHE=1 turns it off.
+  enableCompileCache?.();
   main(process.argv.slice(2), {
     stdout: (s) => process.stdout.write(s),
     stderr: (s) => process.stderr.write(s),

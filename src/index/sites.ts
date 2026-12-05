@@ -96,17 +96,28 @@ const HISTORY: readonly [RegExp, string][] = [
   [/^(?:adrs?|decisions|decision-records|architecture-decisions)$/i, 'decision records'],
   [/^(?:releases|release-notes|changelogs?)$/i, 'release notes'],
   [/^blog$/i, 'blog posts'],
+  [/^(?:archive|archived)$/i, 'archived docs'],
+  [/^(?:plans?|specs?|analysis|analyses|proposals?|rfcs?|roadmaps?|research)$/i, 'plans and specs'],
 ];
 
+/** `2026-06-24-local-ai.md`, `phase5-plan.md`, `ROADMAP.md`: a dated note or a plan. */
+const DATED = /^\d{4}-\d{2}(?:-\d{2})?(?=[-_ .])/;
+// Hyphen-separated words only: `public.insights_plan.md` names a table, not a plan.
+const PLAN = /^(?:[a-z0-9]+-)*(?:plan|roadmap|proposal|rfc)s?(?:-[a-z0-9]+)*\.mdx?$/i;
+
 /**
- * The dir of a historical record `file` lives in (decision records, release notes, blog posts):
- * they describe the code as it was when written. ponytail: matched by dir name only.
+ * Where a historical record or a plan lives: decision records, release notes and blog posts
+ * describe the code as it was when written, plans, specs and dated notes the code as it will be
+ * (or was meant to be). ponytail: matched by dir and file name only.
  */
 export function historyOf(file: string): { dir: string; reason: string } | undefined {
-  const segs = file.split('/').slice(0, -1);
+  const segs = file.split('/');
+  const name = segs.pop() as string;
   for (const [i, seg] of segs.entries()) {
     const hit = HISTORY.find(([re]) => re.test(seg));
     if (hit) return { dir: segs.slice(0, i + 1).join('/'), reason: hit[1] };
   }
+  if (DATED.test(name)) return { dir: segs.join('/'), reason: 'dated notes' };
+  if (PLAN.test(name)) return { dir: segs.join('/'), reason: 'plans and specs' };
   return undefined;
 }
