@@ -18,7 +18,7 @@ This is still an in-sample result: the precision rules were developed against th
 
 ### Why the numbers changed
 
-The first study (10 findings) does not reproduce on fresh clones: rerun at the same commits, `main` (`3156cce`, the version that published it) reports 80 findings, and the stack with skills 84. Hand classification gave 46 true and 38 false positives; two of the true positives turned out false once their rule was written (prisma `test/orm/` and `test/fixtures/contract.json` exist in the packages the doc means). Each false-positive class became a rule with tests:
+The first study (10 findings) does not reproduce on fresh clones: rerun at the same commits, the commit that published it (`caac93e`) reports 80 findings, as does `main` (`3156cce`), and the stack with skills 84. On react-router the published table says 3 where `caac93e` now reports 21, and the 18 extra are exactly the links to pages named after files, so the first run differed in a way we could not identify. Hand classification gave 46 true and 38 false positives; two of the true positives turned out false once their rule was written (prisma `test/orm/` and `test/fixtures/contract.json` exist in the packages the doc means). Each false-positive class became a rule with tests:
 
 - a link to a page named after a file (`../framework-conventions/root.tsx` for `root.tsx.md`, react-router, 18);
 - an extensionless module specifier (`lib/telemetry/track` for `track.ts`, supabase, 3);
@@ -28,7 +28,7 @@ The first study (10 findings) does not reproduce on fresh clones: rerun at the s
 
 One true positive is lost: mastra `packages/playground-ui/CLAUDE.md` says business logic lives in `src/domain`, but the dir is `src/domains`; templates elsewhere in the repo have a `src/domain`, so the path is now `unknown`.
 
-The first study ran zod, vitest and TanStack Query with full history and installed dependencies; this rerun installed nothing anywhere, which can only make claims `unknown`, not findings.
+The first study ran zod, vitest and TanStack Query with full history and installed dependencies; this rerun installed nothing anywhere.
 
 ## Findings
 
@@ -48,12 +48,12 @@ The first study ran zod, vitest and TanStack Query with full history and install
 | 12-15 | prisma       | `docs/architecture docs/Package-Layering.md:265-350`                                      | packages `2-sql/4-lanes/sql-lane`, `2-sql/4-lanes/orm-lane`, `2-sql/3-tooling/family`, and `cli/src/pack-assembly.ts` | `4-lanes` has `relational-core` and `sql-builder`, `3-tooling` only `emitter`; no `pack-assembly.ts`    |
 | 16    | prisma       | `3. Query Lanes.md:405`                                                                   | `relational-core/src/operations-registry.ts`                                                                          | No such file                                                                                            |
 | 17-25 | prisma       | `5. Adapters & Targets.md`, `6. Ecosystem Extensions & Packs.md`, `3. Query Lanes.md:303` | links to 9 ADRs by their old titles (`ADR 023 - Budget evaluation & EXPLAIN policy.md`, ...)                          | 7 were retitled (`ADR 023 - Budget Evaluation.md`); ADR 050 and ADR 070 are gone                        |
-| 26    | prisma       | `docs/architecture docs/patterns/{frozen-class-ast,three-layer-polymorphic-ir}.md:62`     | `3-mongo-target/1-mongo-target/src/core/op-factory-call.ts`                                                           | No `op-factory-call.ts` in the repository                                                               |
+| 26    | prisma       | `docs/architecture docs/patterns/{frozen-class-ast,three-layer-polymorphic-ir}.md:62`     | `3-mongo-target/1-mongo-target/src/core/op-factory-call.ts`                                                           | Moved to `src/core/migrations/op-factory-call.ts`                                                       |
 | 27    | prisma       | `docs/Error Handling.md:152`                                                              | `framework-components/src/runtime-core.ts`                                                                            | Moved to `framework-components/src/execution/` (suggested)                                              |
 | 28    | prisma       | `docs/Testing Guide.md:1096`                                                              | `packages/2-mongo-family/7-runtime/test/setup.ts`                                                                     | No such file                                                                                            |
 | 29    | prisma       | `docs/onboarding/Repo-Map-and-Layering.md:4`                                              | `scripts/check-imports.mjs`                                                                                           | No such script                                                                                          |
 | 30    | prisma       | `docs/reference/Mongo Pipeline Builder.md:268`                                            | `examples/retail-store/middleware.ts`                                                                                 | `examples/retail-store/` has no `middleware.ts`                                                         |
-| 31    | prisma       | `docs/reference/arktype-usage.md:393`                                                     | `packages/2-sql/2-authoring/contract-ts/src/contract.ts`                                                              | No `contract-ts/src/` in the repository                                                                 |
+| 31    | prisma       | `docs/reference/arktype-usage.md:393`                                                     | `packages/2-sql/2-authoring/contract-ts/src/contract.ts`                                                              | `contract-ts` has no `src/contract.ts`                                                                  |
 
 ## Per repository
 
