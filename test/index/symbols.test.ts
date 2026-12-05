@@ -184,3 +184,33 @@ describe('symbol index: external bindings', () => {
     expect(idx.decls.has('local')).toBe(true);
   });
 });
+
+describe('symbol index: Prisma schema', () => {
+  it('indexes models, composite types and enums with their fields', async () => {
+    const idx = await index({
+      'packages/db/prisma/schema.prisma': [
+        'datasource db {',
+        '  provider = "postgresql"',
+        '}',
+        'model Job {',
+        '  id         String @id',
+        '  durationMs Int?',
+        '  // a comment',
+        '  @@index([id])',
+        '}',
+        'enum JobStatus {',
+        '  queued',
+        '  done',
+        '}',
+      ].join('\n'),
+    });
+    expect(one(idx, 'Job')).toMatchObject({
+      kind: 'type',
+      line: 4,
+      file: 'packages/db/prisma/schema.prisma',
+    });
+    expect(members(idx, 'Job')).toEqual(['id', 'durationMs']);
+    expect(members(idx, 'JobStatus')).toEqual(['queued', 'done']);
+    expect(idx.decls.has('db')).toBe(false);
+  });
+});

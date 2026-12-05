@@ -336,6 +336,36 @@ class FileCollector {
   }
 }
 
+/**
+ * Models, views, composite types and enums of a Prisma schema: the generated client exposes
+ * them as types (`Job.durationMs`), so docs name them like the repository's own declarations.
+ */
+export function prismaModels(text: string, file: string, out: SymbolIndex): void {
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const head = /^\s*(model|view|type|enum)\s+([A-Za-z_]\w*)\s*\{/.exec(lines[i] as string);
+    if (!head) continue;
+    const members = new Set<string>();
+    let j = i + 1;
+    for (; j < lines.length && !/^\s*\}/.test(lines[j] as string); j++) {
+      const field = /^\s*([A-Za-z_]\w*)\b/.exec(lines[j] as string);
+      if (field) members.add(field[1] as string);
+    }
+    const name = head[2] as string;
+    const decl: SymbolDecl = {
+      name,
+      kind: head[1] === 'enum' ? 'enum' : 'type',
+      file,
+      line: i + 1,
+      members,
+    };
+    const list = out.decls.get(name);
+    if (list) list.push(decl);
+    else out.decls.set(name, [decl]);
+    i = j;
+  }
+}
+
 function scriptKind(t: TS, ext: keyof typeof SCRIPT_KINDS): ts.ScriptKind {
   return t.ScriptKind[SCRIPT_KINDS[ext]];
 }
@@ -350,9 +380,18 @@ export async function buildSymbolIndex(
   root: string,
   files: readonly string[],
 ): Promise<SymbolIndex> {
-  const t = (await import('typescript')).default;
   const out: SymbolIndex = { decls: new Map(), external: new Map(), loose: new Map(), skipped: 0 };
+  for (const file of files.filter((f) => f.endsWith('.prisma'))) {
+    try {
+      prismaModels(await readFile(join(root, file), 'utf8'), file, out);
+    } catch {
+      out.skipped++;
+    }
+  }
   const code = files.filter(isCode);
+  // A repository without JS/TS sources (Go, Rust, Python) never loads the compiler.
+  if (code.length === 0) return out;
+  const t = (await import('typescript')).default;
   for (let i = 0; i < code.length; i += 64) {
     const batch = await Promise.all(
       code.slice(i, i + 64).map(async (file) => {

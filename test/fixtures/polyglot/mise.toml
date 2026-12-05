@@ -1,0 +1,6 @@
+[tasks.lint]
+run = "make lint"
+
+[tasks.pack]
+run = "regolith run build"
+alias = "p"
