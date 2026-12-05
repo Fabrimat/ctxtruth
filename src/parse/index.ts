@@ -63,13 +63,15 @@ const PAST_AFTER =
   /^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?|package|script|module|workflow|config)\s+)?(?:(?:has|have)\s+been|was|were|is|got)\s+(?:now\s+)?(?:removed|deleted|renamed|moved|replaced|retired|dropped|gone)\b|^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?)\s+)?(?:no longer exists|does not exist anymore|is gone)\b/i;
 // "Document the flag in `docs/flags.md` if it exists", "`.claude/plans/` when present".
 const HEDGED =
-  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available)|may (?:use|live in))\b|\((?:future|planned|proposed|upcoming|tbd)\)/i;
+  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available))\b|\((?:future|planned|proposed|upcoming|tbd)\)/i;
 // "[prisma/ignite](https://github.com/prisma/ignite) (`skills/.pilot/`)": right after a link to
 // another site, and "the private `supabase/troubleshooting` repo": paths of another repository.
 const AFTER_URL_LINK = /\]\((?:[a-z][a-z0-9+.-]*:)?\/\/[^)\s]*\)\W{0,4}$/i;
 const REPO_AFTER = /^[`)\]]*\s*(?:repo|repository)\b/i;
 // "**Example:**" above a list: its paths illustrate a convention.
 const EXAMPLE_INTRO = /^\W*(?:examples?|for example|e\.g\.)\W*$/i;
+// "Work in the wider repo may use `.agents/specs/`": right before the path.
+const HEDGED_BEFORE = /\bmay (?:use|live in)\s*[`(]*$/i;
 // An import specifier: TypeScript's ESM convention names `helpers.ts` as `helpers.js`.
 const IMPORT_WORD = /\bimport(?:s|ed|ing)?\b/i;
 const COMPAT =
@@ -131,7 +133,8 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
         PAST_AFTER.test(after.replace(/^[^`]*?`/, '`').replace(/^`/, ''))
       )
         meta = { ...meta, past: 'true' };
-      if (HEDGED.test(item || line)) meta = { ...meta, hedged: 'true' };
+      if (HEDGED.test(item || line) || HEDGED_BEFORE.test(src.slice(from, at)))
+        meta = { ...meta, hedged: 'true' };
       const before = src.slice(Math.max(0, at - 200), at);
       if (
         externalLink > 0 ||

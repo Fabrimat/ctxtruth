@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathsCheck } from '../../src/checks/paths.js';
 import type { Claim } from '../../src/types.js';
@@ -444,13 +444,56 @@ describe('paths check: pages, module specifiers, links through symlinks, other d
     });
   });
 
-  it('passes a path that is on disk but not in the file list (a tracked symlink)', async () => {
-    const repo = makeTmpRepo({ 'skills/opt/SKILL.md': '# Opt\n' });
+  it.skipIf(process.platform === 'win32')(
+    'passes a path through a tracked symlink that stays inside the repo, not an untracked file',
+    async () => {
+      const repo = makeTmpRepo(
+        { 'skills/opt/SKILL.md': '# Opt\n', 'stray/x.md': '' },
+        { git: true },
+      );
+      onTestFinished(repo.cleanup);
+      const outside = makeTmpRepo({ 'secret.md': '' });
+      onTestFinished(outside.cleanup);
+      mkdirSync(join(repo.dir, '.agents'));
+      symlinkSync('../skills', join(repo.dir, '.agents', 'skills'));
+      symlinkSync(outside.dir, join(repo.dir, 'escape'));
+      repo.git('add', '-A');
+      // `escape/x` makes `escape` an indexed dir, so only the realpath check stops a pass.
+      const files = ['.agents/skills', 'escape/x', 'skills/opt/SKILL.md', 'stray/x.md'];
+      const ctx = makeCtx(makeIndex({ files, root: repo.dir }));
+      const verdicts = await pathsCheck.run(
+        [claim('.agents/skills/opt/SKILL.md'), claim('escape/secret.md'), claim('stray/y/x.md')],
+        ctx,
+      );
+      // The escaping symlink never passes; an untracked file on disk does not count.
+      expect(verdicts.map((r) => r.status)).toEqual(['pass', 'fail', 'fail']);
+    },
+  );
+
+  it('passes a submodule and is unknown inside it', async () => {
+    const repo = makeTmpRepo({ 'README.md': '' }, { git: true });
     onTestFinished(repo.cleanup);
-    const ctx = makeCtx(makeIndex({ files: ['skills/opt/SKILL.md'], root: repo.dir }));
-    mkdirSync(join(repo.dir, '.agents'));
-    writeFileSync(join(repo.dir, '.agents', 'opt.md'), '');
-    const [r] = await pathsCheck.run([claim('.agents/opt.md')], ctx);
-    expect(r?.status).toBe('pass');
+    repo.git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},vendor/lib`);
+    const ctx = makeCtx(makeIndex({ files: ['README.md', 'vendor/lib'], root: repo.dir }));
+    const [sub, inner] = await pathsCheck.run(
+      [claim('vendor/lib/', { meta: { dir: 'true' } }), claim('vendor/lib/src/a.ts')],
+      ctx,
+    );
+    expect(sub?.status).toBe('pass');
+    expect(inner).toMatchObject({ status: 'unknown', reason: 'inside a submodule' });
+  });
+
+  it('keeps Markdown links out of the inline-code readings', async () => {
+    const link = { source: 'link' as const };
+    expect((await run(claim('docs/architecture/index.md', link)))?.status).toBe('fail');
+    expect(
+      (await run(claim('docs/logo.png', { meta: { external: 'true' }, ...link })))?.status,
+    ).toBe('fail');
+  });
+
+  it('is unknown for a placeholder in any segment', async () => {
+    expect(await run(claim('packages/nodes/YourService/index.ts'))).toMatchObject({
+      reason: 'placeholder name',
+    });
   });
 });

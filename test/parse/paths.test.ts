@@ -372,6 +372,9 @@ describe('paths of another repository, examples and generated output', () => {
     expect(meta('Work in the wider repo may use `.agents/specs/`.', 'hedged')).toEqual([
       ['.agents/specs', 'true'],
     ]);
+    expect(meta('You may use any editor; specs live in `.agents/specs/`.', 'hedged')).toEqual([
+      ['.agents/specs', ''],
+    ]);
     expect(meta('Each run overwrites `bundle-size/results/current.json`.', 'generated')).toEqual([
       ['bundle-size/results/current.json', 'true'],
     ]);
