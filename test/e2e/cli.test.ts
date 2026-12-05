@@ -287,6 +287,21 @@ describe('ctxtruth check', () => {
       expect(err).not.toContain('AGENTS.md');
     });
 
+    it('checks an edited skill: drift in a project skill, silence for another project', async () => {
+      const skills = resolve(fixtures, 'skills');
+      const edit = (file: string) =>
+        run(['check', '--hook', '--fast', '--root', skills], {
+          cwd: skills,
+          stdin: () =>
+            Promise.resolve(JSON.stringify({ tool_input: { file_path: join(skills, file) } })),
+        });
+      const release = await edit('.claude/skills/release/SKILL.md');
+      expect(release.code).toBe(2);
+      expect(release.err).toContain('.claude/skills/release/SKILL.md:10:');
+      const scaffold = await edit('.agents/skills/scaffold-app/SKILL.md');
+      expect([scaffold.code, scaffold.err]).toEqual([0, '']);
+    });
+
     it('exits 0 silently for a clean doc, a non-doc edit or a repeated stop', async () => {
       for (const payload of [
         { tool_input: { file_path: join(clean, 'AGENTS.md') } },

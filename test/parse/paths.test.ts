@@ -277,3 +277,51 @@ describe('paths described as past locations', () => {
     ]);
   });
 });
+
+describe('paths described as removed, optional or imported', () => {
+  const meta = (md: string, key: string) =>
+    parseMarkdown(md, 'AGENTS.md')
+      .filter((c) => c.kind === 'path')
+      .map((c) => [c.value, c.meta?.[key] ?? '']);
+
+  it('marks a path the prose says was removed, before or after it', () => {
+    const md = [
+      'The `packages/ui/src/scss/` folder has been removed; tokens live in `packages/ui/src/css/`.',
+      '',
+      'Do not wait for the deleted `Bossbot` status or `.github/workflows/bossbot.yml`.',
+      '',
+      '`lib/old.ts` was deleted, and `lib/new.ts` is the entry.',
+    ].join('\n');
+    expect(meta(md, 'past')).toEqual([
+      ['packages/ui/src/scss', 'true'],
+      ['packages/ui/src/css', ''],
+      ['.github/workflows/bossbot.yml', 'true'],
+      ['lib/old.ts', 'true'],
+      ['lib/new.ts', ''],
+    ]);
+  });
+
+  it('marks a path the prose hedges as optional', () => {
+    const md = [
+      'Document the flag in `docs/upgrading/flags.md` if it exists.',
+      '',
+      'Look in `.claude/plans/` when present, then read `docs/guide.md`.',
+    ].join('\n');
+    expect(meta(md, 'hedged')).toEqual([
+      ['docs/upgrading/flags.md', 'true'],
+      ['.claude/plans', 'true'],
+      ['docs/guide.md', 'true'],
+    ]);
+    expect(meta('Run `scripts/fix.sh` to fix lint errors, if any.', 'hedged')).toEqual([
+      ['scripts/fix.sh', ''],
+    ]);
+  });
+
+  it('marks a path on a line about imports', () => {
+    const md = 'Test helpers: import from `test/helpers/e2e.js`.\n\nSee `src/run.js`.';
+    expect(meta(md, 'import')).toEqual([
+      ['test/helpers/e2e.js', 'true'],
+      ['src/run.js', ''],
+    ]);
+  });
+});

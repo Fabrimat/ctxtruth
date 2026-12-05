@@ -4,7 +4,7 @@ Catch drift between your code and the docs AI agents read.
 
 <!-- ctxtruth-ignore -->
 
-AI coding agents trust `AGENTS.md`, `CLAUDE.md`, Cursor rules, the README and `docs/` as ground truth.
+AI coding agents trust `AGENTS.md`, `CLAUDE.md`, Cursor rules, skills, the README and `docs/` as ground truth.
 Code moves on, the docs do not, and the agent confidently runs scripts that were deleted and edits files that were renamed.
 `ctxtruth` checks every verifiable claim in those files against the repository and reports the ones that are no longer true.
 
@@ -120,6 +120,8 @@ Some claims cannot be verified and are reported as `unknown`, not as failures. T
 - _Weak paths_ such as `react-dom/client` or `origin/main` have no extension, trailing slash or leading `./`, so they are often not paths at all. They are only checked when their first segment is a real directory.
 - _Gitignored paths_ such as build output do not have to exist in a fresh checkout.
 - _Past locations_ such as "moved the Dockerfile from `ops/Dockerfile`" or "formerly `lib/`" are named as history, not as current paths.
+- _Removed, optional and placeholder paths_ such as "`packages/ui/src/scss/` has been removed", "`docs/flags.md` if it exists" or `ComponentName/` are not current paths. A `.js` path on a line about imports passes when its `.ts` source exists (TypeScript's ESM specifiers).
+- _Skills_ often describe another project: a generic skill, one copied from another repository, or the app the skill scaffolds. A missing path in a skill fails only when its parent is a specific dir of the repository at least two levels deep (`.github/workflows/`) or a dir of the skill named by a Markdown link; scripts, `pnpm exec` binaries, symbols and versions a skill names but the repository lacks are `unknown`, unless the command names a workspace package. See [docs/agents.md](docs/agents.md#as-a-skill).
 - _System binaries_ such as `git` or `curl` are not project dependencies.
 - _Paths outside the repository_ cannot be checked.
 - _Symbols that are not in the repository_ (globals, imports from packages, framework hooks) cannot be told apart from deleted ones, so a missing symbol is only reported when there is evidence of a rename: a close match in the codebase. A missing member of a class or object the repository defines is always reported.
@@ -158,7 +160,7 @@ All options and their defaults:
 
 <!-- ctxtruth-ignore -->
 
-Default `targets`: any `AGENTS.md` and `CLAUDE.md` (at any depth), Cursor rules (`.md` and `.mdc` files under the Cursor rules directory), the Copilot instructions file under the GitHub directory, the root README and everything in `docs/`. When `targets` is not set, the pages of a documentation site (a dir with a VitePress, VuePress, Docusaurus, MkDocs, mdBook, Starlight, Jekyll, Nuxt Content or Mintlify marker, a TanStack-style `config.json` navigation, an `index.mdx` home page, or a docs package that depends on a site generator) are skipped, since they describe the users' projects rather than the repository, and so are decision records, release notes, blog posts and `archive/` dirs, which describe the code as it was, and plans, specs, analyses and dated notes (a `plans/`, `specs/`, `analysis/` or `research/` dir, a `phase5-plan.md`, `ROADMAP.md` or `2026-06-24-design.md` file), which describe it as it was meant to be; its agent files are still checked, and the report lists every skipped dir. Set `targets` to check a site.
+Default `targets`: any `AGENTS.md` and `CLAUDE.md` (at any depth), Cursor rules (`.md` and `.mdc` files under the Cursor rules directory), the Copilot instructions file under the GitHub directory, skills (any `SKILL.md` under `.claude/skills/`, `.agents/skills/` or `.codex/skills/`, at any depth), the root README and everything in `docs/`. When `targets` is not set, the pages of a documentation site (a dir with a VitePress, VuePress, Docusaurus, MkDocs, mdBook, Starlight, Jekyll, Nuxt Content or Mintlify marker, a TanStack-style `config.json` navigation, an `index.mdx` home page, or a docs package that depends on a site generator) are skipped, since they describe the users' projects rather than the repository, and so are decision records, release notes, blog posts and `archive/` dirs, which describe the code as it was, and plans, specs, analyses and dated notes (a `plans/`, `specs/`, `analysis/` or `research/` dir, a `phase5-plan.md`, `ROADMAP.md` or `2026-06-24-design.md` file), which describe it as it was meant to be; its agent files are still checked, and the report lists every skipped dir. Set `targets` to check a site.
 
 Default `rules`: `paths` and `scripts` are `error`; `commands`, `symbols` and `versions` are `warning`; `snippets` is `error`.
 

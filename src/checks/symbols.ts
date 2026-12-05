@@ -1,7 +1,7 @@
 import { buildSymbolIndex, type SymbolDecl, type SymbolIndex } from '../index/symbols.js';
 import { closest, distance, isRename } from '../util/distance.js';
 import type { Check, CheckResult, Claim, Severity } from '../types.js';
-import { fail, pass, unknown } from './result.js';
+import { fail, inSkill, pass, unknown } from './result.js';
 
 const GLOBALS = new Set(
   (
@@ -218,6 +218,6 @@ export const symbolsCheck: Check = {
       return claims.map((c) => unknown(c, 'symbols', 'no TypeScript/JavaScript sources'));
     }
     const shipped = shippedNames(index);
-    return claims.map((claim) => verify(claim, index, ctx.severity, shipped));
+    return claims.map((claim) => inSkill(verify(claim, index, ctx.severity, shipped)));
   },
 };

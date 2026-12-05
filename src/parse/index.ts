@@ -57,7 +57,15 @@ const BOUND_AFTER = /^[`)]*\s*(?:\+|or (?:later|newer|above|higher)|and (?:later
 // ponytail: wording right before the path in its paragraph (or line); a past said earlier is missed.
 // "moved the Dockerfile from `ops/Dockerfile`", "formerly `lib/`", "phase 10 said `apps/vscode`".
 const PAST_BEFORE =
-  /(?:\b(?:moved|renamed|migrated|relocated|copied|ported|extracted|split)\b[^.;:!?]{0,60}\bfrom|\b(?:formerly|previously|originally|once|said|used to be(?:\s+(?:in|at|under|called|named))?)|\b(?:was|were)\s+(?:in|at|under|called|named)|\b(?:old|legacy|former|previous)\s+(?:path|location|name|file|folder|dir(?:ectory)?)(?:\s+(?:was|of))?)\s*[`([]*$/i;
+  /(?:\b(?:moved|renamed|migrated|relocated|copied|ported|extracted|split)\b[^.;:!?]{0,60}\bfrom|\b(?:the|an?)\s+(?:deleted|removed|retired|obsolete|defunct)\b[^.;:!?`]{0,40}(?:`[^`]*`[^.;:!?`]{0,40})?|\b(?:deleted|removed|retired|dropped)(?:\s+(?:the|file|folder|dir(?:ectory)?))*|\b(?:formerly|previously|originally|once|said|used to be(?:\s+(?:in|at|under|called|named))?)|\b(?:was|were)\s+(?:in|at|under|called|named)|\b(?:old|legacy|former|previous)\s+(?:path|location|name|file|folder|dir(?:ectory)?)(?:\s+(?:was|of))?)\s*[`([]*$/i;
+// "`packages/ui/src/scss/` has been removed", "`lib/old.ts` was deleted", "... no longer exists".
+const PAST_AFTER =
+  /^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?|package|script|module|workflow|config)\s+)?(?:(?:has|have)\s+been|was|were|is|got)\s+(?:now\s+)?(?:removed|deleted|renamed|moved|replaced|retired|dropped|gone)\b|^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?)\s+)?(?:no longer exists|does not exist anymore|is gone)\b/i;
+// "Document the flag in `docs/flags.md` if it exists", "`.claude/plans/` when present".
+const HEDGED =
+  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available))\b/i;
+// An import specifier: TypeScript's ESM convention names `helpers.ts` as `helpers.js`.
+const IMPORT_WORD = /\bimport(?:s|ed|ing)?\b/i;
 const COMPAT =
   /\b(?:do(?:es)? not support|doesn'?t support|don'?t support|incompatible|not compatible)\b/i;
 const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -110,8 +118,15 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
       const at = (lineStarts[pos.line - 1] ?? 0) + pos.col - 1;
       const from =
         item !== '' && itemStart <= at ? Math.max(itemStart, at - 120) : at - pos.col + 1;
-      if (PAST_BEFORE.test(src.slice(from, at).replace(/\s+/g, ' ')))
+      const line = lines[pos.line - 1] ?? '';
+      const after = line.slice(pos.col - 1 + value.length);
+      if (
+        PAST_BEFORE.test(src.slice(from, at).replace(/\s+/g, ' ')) ||
+        PAST_AFTER.test(after.replace(/^[^`]*?`/, '`').replace(/^`/, ''))
+      )
         meta = { ...meta, past: 'true' };
+      if (HEDGED.test(item || line)) meta = { ...meta, hedged: 'true' };
+      if (IMPORT_WORD.test(line)) meta = { ...meta, import: 'true' };
     }
     if (kind === 'version' && source === 'inline-code') {
       const line = lines[pos.line - 1] ?? '';
