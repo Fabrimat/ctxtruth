@@ -1,4 +1,5 @@
-import { resolve } from 'node:path';
+import { symlinkSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FORMATS, formatReport } from '../../src/report/index.js';
 import { check } from '../../src/run.js';
@@ -6,6 +7,49 @@ import { makeTmpRepo } from '../helpers/tmp.js';
 import type { Finding } from '../../src/types.js';
 
 const fixture = (name: string): string => resolve(import.meta.dirname, '../fixtures', name);
+
+describe('check() on the skills fixture', () => {
+  it('checks skills by default and reports only drift in the project skill', async () => {
+    const { report } = await check({ root: fixture('skills') });
+    expect(report.files.map((f) => f.file)).toEqual([
+      '.agents/skills/scaffold-app/SKILL.md',
+      '.claude/skills/release/SKILL.md',
+      '.codex/skills/upgrade/SKILL.md',
+      'docs/guide.md',
+    ]);
+    expect(report.findings.map((f) => [f.file, f.line, f.checkId, f.message])).toEqual([
+      [
+        '.claude/skills/release/SKILL.md',
+        9,
+        'paths',
+        'Path `references/checklist.md` does not exist (did you mean `.claude/skills/release/references/notes.md`?)',
+      ],
+      [
+        '.claude/skills/release/SKILL.md',
+        10,
+        'paths',
+        'Path `.github/workflows/release.yml` does not exist',
+      ],
+    ]);
+  });
+
+  it('marks what the scaffolding skill says about its own app as unknown', async () => {
+    const { report } = await check({ root: fixture('skills') });
+    const scaffold = report.files.find((f) => f.file === '.agents/skills/scaffold-app/SKILL.md');
+    expect(scaffold?.results.map((r) => [r.claim.value, r.status, r.reason])).toEqual([
+      ['src/server.ts', 'unknown', 'a skill may describe another project'],
+      ['docs/deploy.md', 'unknown', 'a skill may describe another project'],
+      ['.claude/settings.json', 'unknown', 'a skill may describe another project'],
+      ['references/schema.md', 'unknown', 'a skill may describe another project'],
+      ['acme/widgets', 'unknown', 'not a repository path'],
+      ['docs/ci/chore/build', 'unknown', 'a skill may describe another project'],
+      ['vite', 'unknown', 'a skill may describe another project'],
+      ['formatTimeStamp', 'unknown', 'a skill may describe another project'],
+      ['Config.reload', 'unknown', 'a skill may describe another project'],
+      ['zod@3', 'unknown', 'a skill may describe another project'],
+    ]);
+  });
+});
 
 describe('check() on the drift fixture', () => {
   const expected: Finding[] = [
@@ -244,5 +288,41 @@ describe('check() on historical records', () => {
     } finally {
       r.cleanup();
     }
+  });
+});
+
+describe('check() on unreadable docs', () => {
+  it.skipIf(process.platform === 'win32')('skips a doc that is a dangling symlink', async () => {
+    const r = makeTmpRepo({ 'docs/guide.md': 'See `src/gone.ts`.\n' }, { git: true });
+    try {
+      symlinkSync('packages/missing/README.md', join(r.dir, 'README.md'));
+      const { report } = await check({ root: r.dir });
+      expect(report.files.map((f) => f.file)).toEqual(['docs/guide.md']);
+    } finally {
+      r.cleanup();
+    }
+  });
+});
+
+describe('check() on the polyglot fixture (mise, make, go, cargo, Regolith)', () => {
+  it('reports only the drifted names and paths', async () => {
+    const { report } = await check({ root: fixture('polyglot') });
+    expect(report.findings.map((f) => [f.line, f.checkId, f.message])).toEqual([
+      [7, 'scripts', 'Task `pakc` is not defined in `mise.toml` (did you mean `pack`?)'],
+      [9, 'scripts', 'Target `check` is not defined in `Makefile`'],
+      [11, 'paths', 'Path `./cmd/worker` does not exist'],
+      [
+        14,
+        'scripts',
+        'Package `engin` is not defined in the Cargo workspace (`Cargo.toml`) (did you mean `engine`?)',
+      ],
+      [16, 'scripts', 'Profile `release` is not defined in the profiles of `config.json`'],
+      [
+        22,
+        'scripts',
+        'Filter `texture_lists` is not defined in the filter definitions of `config.json` (did you mean `texture_list`?)',
+      ],
+    ]);
+    expect(report.summary).toMatchObject({ claims: 18, fail: 6, unknown: 0 });
   });
 });

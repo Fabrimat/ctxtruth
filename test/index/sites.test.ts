@@ -106,4 +106,26 @@ describe('MDX sites and historical records', () => {
     expect(historyOf('docs/guide/releases.md')).toBeUndefined();
     expect(historyOf('README.md')).toBeUndefined();
   });
+
+  it('finds plans, specs, analyses and dated notes by dir or file name', () => {
+    expect(historyOf('docs/superpowers/plans/2026-06-24-local-ai.md')).toEqual({
+      dir: 'docs/superpowers/plans',
+      reason: 'plans and specs',
+    });
+    expect(historyOf('docs/analysis/04-critique.md')?.reason).toBe('plans and specs');
+    expect(historyOf('docs/specs/api.md')?.reason).toBe('plans and specs');
+    expect(historyOf('docs/research/sota/survey.md')?.reason).toBe('plans and specs');
+    expect(historyOf('docs/archive/old-test-plan.md')).toEqual({
+      dir: 'docs/archive',
+      reason: 'archived docs',
+    });
+    expect(historyOf('docs/2026-09-28-design.md')).toEqual({ dir: 'docs', reason: 'dated notes' });
+    expect(historyOf('docs/phase5-plan.md')).toEqual({ dir: 'docs', reason: 'plans and specs' });
+    expect(historyOf('docs/ROADMAP.md')?.reason).toBe('plans and specs');
+    expect(historyOf('docs/rfc-12-cache.md')?.reason).toBe('plans and specs');
+    expect(historyOf('docs/planning.md')).toBeUndefined();
+    expect(historyOf('docs/schema/public.insights_plan.md')).toBeUndefined();
+    expect(historyOf('docs/explanation.md')).toBeUndefined();
+    expect(historyOf('docs/2026.md')).toBeUndefined();
+  });
 });
