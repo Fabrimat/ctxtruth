@@ -22,6 +22,11 @@ export const DEFAULT_PRICING: PricingTable = {
     long: { input: 0.5, output: 2.5, cacheRead: 0.05 },
   },
   'claude-fable-5-1': { input: 10, output: 50, cacheRead: 0.25 },
+  // OpenAI standard rates up to 272K input tokens (developers.openai.com/api/docs/pricing,
+  // 2026-12-05). Their long tier starts at 272K, not at `LONG_INPUT_TOKENS`, so it is left out.
+  'gpt-6-luna': { input: 0.1, output: 0.5, cacheRead: 0.01 },
+  'gpt-6.1-terra': { input: 1, output: 5, cacheRead: 0.05 },
+  'gpt-6.2-sol': { input: 2, output: 10, cacheRead: 0.1 },
 };
 
 /** The defaults with the user's prices on top; an unset `cacheRead` costs the same as input. */
