@@ -1,7 +1,7 @@
 import { intersects, minVersion, satisfies, validRange, type SemVer } from 'semver';
 import { installedVersion, type ReadCache } from '../index/versions.js';
 import type { Check, CheckContext, CheckResult, Claim, PackageInfo } from '../types.js';
-import { docDir, fail, pass, packageJsonPath, unknown } from './result.js';
+import { docDir, fail, inSkill, pass, packageJsonPath, unknown } from './result.js';
 
 /** Packages whose deps the claim is checked against: the doc's own package, else every declarer. */
 function declarers(pkg: string, dir: string, all: PackageInfo[]): PackageInfo[] {
@@ -102,6 +102,6 @@ export const versionsCheck: Check = {
   kinds: ['version'],
   run: (claims, ctx) => {
     const cache: ReadCache = new Map();
-    return Promise.all(claims.map((c) => verify(c, ctx, cache)));
+    return Promise.all(claims.map(async (c) => inSkill(await verify(c, ctx, cache))));
   },
 };
