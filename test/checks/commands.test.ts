@@ -93,3 +93,28 @@ describe('commands check', () => {
     ]);
   });
 });
+
+describe('commands check: scoped bins and skills', () => {
+  const index = makeIndex({
+    packages: [{ dir: '', deps: { '@dotenvx/dotenvx': '1', '@sentry/types': '1' } }],
+  });
+  const one = async (over: Partial<Claim>) =>
+    (
+      await commandsCheck.run([makeClaim({ kind: 'command', value: 'x', ...over })], makeCtx(index))
+    )[0];
+
+  it('passes a bin from a package scoped under its own name, not any scoped package', async () => {
+    expect(await one({ value: 'dotenvx' })).toMatchObject({ status: 'pass' });
+    expect(await one({ value: 'types', meta: { via: 'pnpm-exec' } })).toMatchObject({
+      status: 'fail',
+    });
+  });
+
+  it('is unknown for a `pnpm exec` binary a skill names but the repo does not install', async () => {
+    const c = { value: 'vite', file: '.claude/skills/app/SKILL.md', meta: { via: 'pnpm-exec' } };
+    expect(await one(c)).toMatchObject({
+      status: 'unknown',
+      reason: 'a skill may describe another project',
+    });
+  });
+});

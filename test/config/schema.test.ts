@@ -49,6 +49,9 @@ describe('configSchema', () => {
       '.cursor/rules/**/*.md',
       '.cursor/rules/**/*.mdc',
       '.github/copilot-instructions.md',
+      '**/.claude/skills/**/SKILL.md',
+      '**/.agents/skills/**/SKILL.md',
+      '**/.codex/skills/**/SKILL.md',
       'README.md',
       'docs/**/*.md',
     ]);

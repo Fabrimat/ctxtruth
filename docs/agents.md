@@ -93,19 +93,22 @@ description: Use after editing AGENTS.md, CLAUDE.md, README, SKILL.md or docs/ t
 Run `npx ctxtruth check --fast --format agent <edited docs>`. Each line is a stale claim with its position and, when there is one, the replacement. Fix the docs, not the code, unless the user asked otherwise, and run it again until it reports no stale claims.
 ```
 
-Skills are not in the default targets: they often describe the projects they are used in rather than the repository that holds them.
-To check a repository's own skills, list them in `targets` next to the defaults, in `ctxtruth.config.json`:
+Skills are in the default targets: any `SKILL.md` under `.claude/skills/`, `.agents/skills/` or `.codex/skills/`, at any depth.
+A skill often describes another project (a generic skill, one copied from another repository, the app it scaffolds), so a skill's claims fail only when they are clearly about this repository:
+
+<!-- ctxtruth-disable -->
+
+- A missing path fails when its parent is a specific dir of the repository, at least two levels deep (`.github/workflows/`, `docs/upgrading/`), or a dir of the skill named by a Markdown link (`[checklist](references/checklist.md)`). A path under a dir most projects have (`src/server.ts`, `docs/deploy.md`, `.claude/settings.json`), a vague name (`acme/widgets`, a branch name), a suffix of an existing path and a path mentioned in inline code next to the skill are `unknown`.
+- Scripts, `pnpm exec` binaries, symbols and versions a skill names but the repository does not have are `unknown`; a script missing from a workspace package the command names (`pnpm --filter @acme/db gen`) still fails.
+
+<!-- ctxtruth-enable -->
+
+To leave skills out, set `targets` without them, or add them to `ignore`:
 
 <!-- ctxtruth-ignore -->
 
 ```json
 {
-  "targets": [
-    "**/AGENTS.md",
-    "**/CLAUDE.md",
-    "README.md",
-    "docs/**/*.md",
-    ".claude/skills/**/SKILL.md"
-  ]
+  "ignore": ["**/.claude/skills/**", "**/.agents/skills/**", "**/.codex/skills/**"]
 }
 ```

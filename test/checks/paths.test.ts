@@ -298,3 +298,87 @@ describe('paths check: bare names and anchoring', () => {
     expect((await run(claim('../src/gone.ts', { file: 'docs/a.md' })))?.status).toBe('fail');
   });
 });
+
+describe('paths check: optional, placeholder and import paths', () => {
+  const index = makeIndex({
+    files: ['src/index.ts', 'test/helpers/e2e.ts', 'packages/ui/src/fields/Text/index.tsx'],
+  });
+  const run = async (c: Claim) => (await pathsCheck.run([c], makeCtx(index)))[0];
+
+  it('is unknown for a missing path the docs hedge as optional', async () => {
+    const c = claim('src/flags.md', { meta: { hedged: 'true' } });
+    expect(await run(c)).toMatchObject({ status: 'unknown', reason: 'described as optional' });
+  });
+
+  it('is unknown for a placeholder name', async () => {
+    for (const value of ['packages/ui/src/fields/ComponentName', 'src/plugin-name.local.md']) {
+      expect(await run(claim(value)), value).toMatchObject({
+        status: 'unknown',
+        reason: 'placeholder name',
+      });
+    }
+  });
+
+  it('passes a `.js` import specifier whose `.ts` source exists, only on an import line', async () => {
+    expect(await run(claim('test/helpers/e2e.js', { meta: { import: 'true' } }))).toMatchObject({
+      status: 'pass',
+      resolvedFiles: ['test/helpers/e2e.ts'],
+    });
+    expect((await run(claim('test/helpers/e2e.js')))?.status).toBe('fail');
+  });
+});
+
+describe('paths check: skills', () => {
+  const skill = '.claude/skills/release/SKILL.md';
+  const index = makeIndex({
+    files: [
+      'src/index.ts',
+      'docs/guide.md',
+      '.github/workflows/ci.yml',
+      'apps/docs/scripts/search/run.ts',
+      '.claude/skills/release/SKILL.md',
+      '.claude/skills/release/references/notes.md',
+    ],
+  });
+  const run = async (c: Claim) => (await pathsCheck.run([c], makeCtx(index)))[0];
+  const inSkill = (value: string, over: Partial<Claim> = {}) =>
+    claim(value, { file: skill, ...over });
+
+  it('is unknown for a path that may belong to the project the skill describes', async () => {
+    for (const c of [
+      inSkill('src/server.ts'),
+      inSkill('docs/deploy.md'),
+      inSkill('.claude/settings.json'),
+      inSkill('Users/me/app/main.ts', { meta: { anchor: 'root' } }),
+      inSkill('docs/ci/chore/build', { meta: { shape: 'weak' } }),
+      inSkill('scripts/search', { meta: { dir: 'true' } }),
+      inSkill('references/schema.md'),
+      claim('docs/deploy.md', { file: '.agents/skills/deploy/SKILL.md' }),
+      claim('docs/deploy.md', { file: '.codex/skills/deploy/SKILL.md' }),
+    ]) {
+      expect(await run(c), `${c.file}: ${c.value}`).toMatchObject({
+        status: 'unknown',
+        reason: 'a skill may describe another project',
+      });
+    }
+  });
+
+  it('fails a path under a specific dir of the repo, or a link to a dir of the skill', async () => {
+    for (const c of [
+      inSkill('.github/workflows/release.yml'),
+      inSkill('./.github/workflows/release.yml'),
+      inSkill('references/checklist.md', { source: 'link' }),
+    ]) {
+      expect((await run(c))?.status, c.value).toBe('fail');
+    }
+  });
+
+  it('still passes what exists, from the skill or the root', async () => {
+    expect((await run(inSkill('references/notes.md')))?.status).toBe('pass');
+    expect((await run(inSkill('src/index.ts')))?.status).toBe('pass');
+  });
+
+  it('keeps the usual rules for the same paths outside a skill', async () => {
+    expect((await run(claim('docs/deploy.md')))?.status).toBe('fail');
+  });
+});
