@@ -70,19 +70,19 @@ AGENTS.md:17:9 [error scripts] Script `buidl` is not defined in `package.json` (
 
 <!-- ctxtruth-disable -->
 
-ctxtruth was run with its default configuration on 26 popular open-source TypeScript repositories that ship an `AGENTS.md` or `CLAUDE.md`, including vercel/ai, prisma, supabase, cal.com, n8n, langchainjs, react-router, material-ui, storybook, vitest and zod. Every finding was checked by hand.
+ctxtruth was run with its default configuration on 26 popular open-source TypeScript repositories that ship an `AGENTS.md` or `CLAUDE.md`, including vercel/ai, prisma, supabase, cal.com, n8n, langchainjs, react-router, material-ui, storybook, vitest and zod. Every finding was checked by hand. Last run: 2026-12-05, fresh shallow clones at pinned commits, nothing installed.
 
 | Repositories | Documents | Claims | Verified | Unknown | Findings | False positives |
 | -----------: | --------: | -----: | -------: | ------: | -------: | --------------: |
-|           26 |       796 | 14,052 |   10,945 |   3,097 |       10 |               0 |
+|           26 |       940 | 17,449 |   13,266 |   4,140 |       43 |               0 |
 
-All 10 findings are real drift, 8 distinct problems. Three examples:
+All 43 findings are real drift, 31 distinct problems, most of them in prisma's architecture docs (packages that were removed, ADRs linked by their old titles). Three examples:
 
 - **langchainjs `AGENTS.md`** lists `@langchain/standard-tests` under `libs/langchain-standard-tests/`; the package lives in `internal/standard-tests/`.
-- **langchainjs `AGENTS.md`** tells agents to run `pnpm --filter @langchain/core lint:dpdm`, a script `@langchain/core` does not define.
+- **payload's `audit-dependencies` skill** tells agents to run `.github/workflows/audit-dependencies.sh`, which no longer exists; the audit is `scripts/audit-dependencies.mjs`.
 - **react-router API docs** import `unstable_createCallServer` and `unstable_getRSCStream` from `react-router`; both are exported only from `react-router/dom`.
 
-These numbers are in-sample: the precision rules were developed against these same 26 repositories, so they measure how well the defaults fit them, not a held-out set. On zod, vitest and TanStack Query the first version reported 7,555 findings, almost all false. They came from documentation sites describing users' projects, site routes, type parameters, output lines in shell blocks and the like. Each class became a rule with tests, and documentation sites and historical records are now skipped by default (and reported as skipped). The [full study](bench/study/README.md) lists every repository, commit and finding. No issue or pull request was opened on any of them.
+These numbers are in-sample: the precision rules were developed against these same 26 repositories, so they measure how well the defaults fit them, not a held-out set. An earlier version of this table said 10 findings; rerun on fresh clones, the same version reported 80, of which 40 were false (links to pages named after files, extensionless module specifiers, paths relative to another package or another repository). Each class became a rule with tests. On zod, vitest and TanStack Query the first version reported 7,555 findings, almost all false, from documentation sites describing users' projects, site routes, type parameters, output lines in shell blocks and the like; documentation sites, historical records and plans are now skipped by default (and reported as skipped). The [full study](bench/study/README.md) lists every repository, commit and finding. No issue or pull request was opened on any of them.
 
 <!-- ctxtruth-enable -->
 
@@ -121,6 +121,7 @@ Some claims cannot be verified and are reported as `unknown`, not as failures. T
 - _Gitignored paths_ such as build output do not have to exist in a fresh checkout.
 - _Past locations_ such as "moved the Dockerfile from `ops/Dockerfile`" or "formerly `lib/`" are named as history, not as current paths.
 - _Removed, optional and placeholder paths_ such as "`packages/ui/src/scss/` has been removed", "`docs/flags.md` if it exists" or `ComponentName/` are not current paths. A `.js` path on a line about imports passes when its `.ts` source exists (TypeScript's ESM specifiers).
+- _Paths relative to something else_ are `unknown` when they exist below another dir (a package named nearby, another page), sit right after a link to another site or are named as another repository ("the private `acme/docs` repo"), or illustrate a list introduced as an example. A link to a page named after a file (`root.tsx` for `root.tsx.md`), an extensionless module specifier (`lib/telemetry/track`) and a path through a tracked symlink pass.
 - _Skills_ often describe another project: a generic skill, one copied from another repository, or the app the skill scaffolds. A missing path in a skill fails only when its parent is a specific dir of the repository at least two levels deep (`.github/workflows/`) or a dir of the skill named by a Markdown link; scripts, `pnpm exec` binaries, symbols and versions a skill names but the repository lacks are `unknown`, unless the command names a workspace package. See [docs/agents.md](docs/agents.md#as-a-skill).
 - _System binaries_ such as `git` or `curl` are not project dependencies.
 - _Paths outside the repository_ cannot be checked.
