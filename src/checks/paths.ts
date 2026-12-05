@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync, realpathSync } from 'node:fs';
 import { posix } from 'node:path';
 import { closest, isRename } from '../util/distance.js';
 import type { Check, CheckContext, CheckResult, Claim } from '../types.js';
@@ -49,6 +50,59 @@ function gitIgnored(root: string, paths: string[]): Promise<Set<string>> {
     // Both forms so directory-only patterns (`dist/`) match paths that do not exist on disk.
     child.stdin.end(paths.flatMap((p) => [p, `${p}/`]).join('\0'));
   });
+}
+
+/** Tracked symlinks (mode 120000) and submodules (160000), via one `ls-files -s` call. */
+function gitLinks(root: string): Promise<{ symlinks: string[]; submodules: string[] }> {
+  return new Promise((resolve) => {
+    const none = { symlinks: [], submodules: [] };
+    const child = spawn('git', ['-C', root, 'ls-files', '-s', '-z'], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: clean(process.env),
+    });
+    let out = '';
+    child.stdout.on('data', (d: Buffer) => (out += d.toString()));
+    child.on('error', () => resolve(none));
+    child.on('close', () => {
+      const symlinks: string[] = [];
+      const submodules: string[] = [];
+      for (const entry of out.split('\0')) {
+        const m = /^(120000|160000) \S+ \d+\t(.+)$/.exec(entry);
+        if (m?.[2] !== undefined) (m[1] === '120000' ? symlinks : submodules).push(m[2]);
+      }
+      resolve({ symlinks, submodules });
+    });
+  });
+}
+
+/**
+ * A missing path reached through a tracked symlink (`.agents/skills -> ../skills`) that resolves
+ * inside the repository, or a submodule itself: pass. A path inside a submodule: unknown.
+ */
+function throughLink(
+  cands: string[],
+  root: string,
+  links: { symlinks: string[]; submodules: string[] },
+): 'pass' | 'submodule' | undefined {
+  const under = (p: string, l: string) => p === l || p.startsWith(`${l}/`);
+  if (cands.some((p) => links.submodules.includes(p))) return 'pass';
+  if (cands.some((p) => links.submodules.some((l) => under(p, l)))) return 'submodule';
+  let top: string;
+  try {
+    top = realpathSync(root);
+  } catch {
+    return undefined;
+  }
+  const inside = (p: string) => {
+    if (!links.symlinks.some((l) => under(p, l)) || !existsSync(posix.join(root, p))) return false;
+    try {
+      const real = realpathSync(posix.join(root, p));
+      return real === top || real.startsWith(`${top}/`) || real.startsWith(`${top}\\`);
+    } catch {
+      return false;
+    }
+  };
+  return cands.some((p) => p !== '' && inside(p)) ? 'pass' : undefined;
 }
 
 /**
@@ -120,7 +174,26 @@ function suggest(
 }
 
 /** `ComponentName/`, `plugin-name.local.md`: a name to fill in, not a file. */
-const PLACEHOLDER = /^[A-Z][A-Za-z]*Name(?:\.|$)|[-_]name(?:[-_.]|$)/;
+const PLACEHOLDER = /^[A-Z][A-Za-z]*Name(?:\.|$)|[-_]name(?:[-_.]|$)|^(?:Your|My)[A-Z]/;
+
+const MODULE_EXT = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+
+/** The source file an extensionless module specifier names, or its `index` file. */
+function moduleFile(cands: string[], ctx: CheckContext): string | undefined {
+  return cands
+    .filter((p) => p !== '' && posix.extname(p) === '')
+    .flatMap((p) => [
+      ...MODULE_EXT.map((e) => `${p}${e}`),
+      ...MODULE_EXT.map((e) => `${p}/index${e}`),
+    ])
+    .find((p) => ctx.index.files.hasFile(p));
+}
+
+/** Whether `value` (without its leading `./` and `../`) ends an existing path of the repo. */
+function isSuffix(value: string, ctx: CheckContext): boolean {
+  const tail = `/${value.replace(/^(?:\.\.?\/)+/, '').replace(/\/+$/, '')}`;
+  return ctx.index.files.files.some((f) => f.endsWith(tail) || f.includes(`${tail}/`));
+}
 
 /** The `.ts` source a `.js` import specifier names (`./helpers.js` -> `./helpers.ts`). */
 function tsSource(cands: string[], ctx: CheckContext): string | undefined {
@@ -143,8 +216,7 @@ function tsSource(cands: string[], ctx: CheckContext): string | undefined {
 function inThisRepo(claim: Claim, cands: string[], ctx: CheckContext): boolean {
   if (claim.meta?.shape === 'weak') return false;
   const { files } = ctx.index;
-  const tail = `/${claim.value.replace(/^(?:\.\.?\/)+/, '')}`;
-  if (files.files.some((f) => f.endsWith(tail) || f.includes(`${tail}/`))) return false;
+  if (isSuffix(claim.value, ctx)) return false;
   const skill = docDir(claim.file);
   return cands.some((p) => {
     const parent = docDir(p);
@@ -175,9 +247,15 @@ export const pathsCheck: Check = {
       if (source !== undefined) return pass(claim, 'paths', [source]);
       // Site links name pages without their extension: `/config/pool`, `../guide/reporters`
       // (`<p>/index.md` already passed as the directory `<p>`).
+      // A page named after a file: `../framework-conventions/root.tsx` -> `root.tsx.md`.
       const route = link && posix.extname(claim.value) === '';
-      const page = route ? cands.map((p) => `${p}.md`).find((p) => files.hasFile(p)) : undefined;
+      const page = link
+        ? cands.flatMap((p) => [`${p}.md`, `${p}.mdx`]).find((p) => files.hasFile(p))
+        : undefined;
       if (page !== undefined) return pass(claim, 'paths', [page]);
+      // A module specifier without its extension: `lib/telemetry/track` -> `track.ts`.
+      const module = claim.meta?.dir === 'true' ? undefined : moduleFile(cands, ctx);
+      if (module !== undefined) return pass(claim, 'paths', [module]);
       // In a site, `/x` is the site's URL root (public assets, generated pages), not the repo's.
       // Outside any docs site an extensionless link is a broken repo link, as it would be on GitHub.
       if (site !== undefined && (route || claim.meta?.anchor === 'root')) {
@@ -196,6 +274,8 @@ export const pathsCheck: Check = {
 
     const missing = results.filter((r): r is { claim: Claim; cands: string[] } => 'cands' in r);
     const ignored = await gitIgnored(ctx.index.root, [...new Set(missing.flatMap((m) => m.cands))]);
+    const links =
+      missing.length > 0 ? await gitLinks(ctx.index.root) : { symlinks: [], submodules: [] };
 
     return results.map((r) => {
       if (!('cands' in r)) return r;
@@ -208,14 +288,36 @@ export const pathsCheck: Check = {
       if (claim.meta?.generated === 'true') {
         return unknown(claim, 'paths', 'described as generated', [target]);
       }
+      // A Markdown link resolves one way only: these readings are for inline code.
+      const link = claim.source === 'link';
+      if (claim.meta?.external === 'true' && !link) {
+        return unknown(claim, 'paths', 'in another repository', [target]);
+      }
+      if (claim.meta?.example === 'true') {
+        return unknown(claim, 'paths', 'an example', [target]);
+      }
       if (claim.meta?.hedged === 'true') {
         return unknown(claim, 'paths', 'described as optional', [target]);
       }
-      if (PLACEHOLDER.test(posix.basename(claim.value))) {
+      if (claim.value.split('/').some((g) => PLACEHOLDER.test(g))) {
         return unknown(claim, 'paths', 'placeholder name', [target]);
       }
       if (isSkill(claim.file) && !inThisRepo(claim, cands, ctx)) {
         return unknown(claim, 'paths', OTHER_PROJECT, [target]);
+      }
+      // Tracked symlinks and submodules are one entry each in git's file list.
+      const linked = throughLink(cands, ctx.index.root, links);
+      if (linked === 'pass') return pass(claim, 'paths', [target]);
+      if (linked === 'submodule') return unknown(claim, 'paths', 'inside a submodule', [target]);
+      // `src/__tests__/x.test.ts` of a package named nearby, `../architecture/index.md` of
+      // another page: the path exists, relative to a dir the doc does not spell out.
+      if (
+        !link &&
+        claim.meta?.anchor !== 'root' &&
+        claim.value.includes('/') &&
+        isSuffix(claim.value, ctx)
+      ) {
+        return unknown(claim, 'paths', 'may be relative to another dir', [target]);
       }
       // A bare name (`my_module.ts`, `src/`, `.server.tsx`) is the vaguest claim: a naming
       // convention, or a dir of every package. It fails only as a rename of one real file.
