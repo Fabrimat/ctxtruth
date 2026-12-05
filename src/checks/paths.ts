@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { posix } from 'node:path';
 import { closest, isRename } from '../util/distance.js';
 import type { Check, CheckContext, CheckResult, Claim } from '../types.js';
@@ -120,7 +121,26 @@ function suggest(
 }
 
 /** `ComponentName/`, `plugin-name.local.md`: a name to fill in, not a file. */
-const PLACEHOLDER = /^[A-Z][A-Za-z]*Name(?:\.|$)|[-_]name(?:[-_.]|$)/;
+const PLACEHOLDER = /^[A-Z][A-Za-z]*Name(?:\.|$)|[-_]name(?:[-_.]|$)|^(?:Your|My)[A-Z]/;
+
+const MODULE_EXT = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+
+/** The source file an extensionless module specifier names, or its `index` file. */
+function moduleFile(cands: string[], ctx: CheckContext): string | undefined {
+  return cands
+    .filter((p) => p !== '' && posix.extname(p) === '')
+    .flatMap((p) => [
+      ...MODULE_EXT.map((e) => `${p}${e}`),
+      ...MODULE_EXT.map((e) => `${p}/index${e}`),
+    ])
+    .find((p) => ctx.index.files.hasFile(p));
+}
+
+/** Whether `value` (without its leading `./` and `../`) ends an existing path of the repo. */
+function isSuffix(value: string, ctx: CheckContext): boolean {
+  const tail = `/${value.replace(/^(?:\.\.?\/)+/, '').replace(/\/+$/, '')}`;
+  return ctx.index.files.files.some((f) => f.endsWith(tail) || f.includes(`${tail}/`));
+}
 
 /** The `.ts` source a `.js` import specifier names (`./helpers.js` -> `./helpers.ts`). */
 function tsSource(cands: string[], ctx: CheckContext): string | undefined {
@@ -143,8 +163,7 @@ function tsSource(cands: string[], ctx: CheckContext): string | undefined {
 function inThisRepo(claim: Claim, cands: string[], ctx: CheckContext): boolean {
   if (claim.meta?.shape === 'weak') return false;
   const { files } = ctx.index;
-  const tail = `/${claim.value.replace(/^(?:\.\.?\/)+/, '')}`;
-  if (files.files.some((f) => f.endsWith(tail) || f.includes(`${tail}/`))) return false;
+  if (isSuffix(claim.value, ctx)) return false;
   const skill = docDir(claim.file);
   return cands.some((p) => {
     const parent = docDir(p);
@@ -175,9 +194,15 @@ export const pathsCheck: Check = {
       if (source !== undefined) return pass(claim, 'paths', [source]);
       // Site links name pages without their extension: `/config/pool`, `../guide/reporters`
       // (`<p>/index.md` already passed as the directory `<p>`).
+      // A page named after a file: `../framework-conventions/root.tsx` -> `root.tsx.md`.
       const route = link && posix.extname(claim.value) === '';
-      const page = route ? cands.map((p) => `${p}.md`).find((p) => files.hasFile(p)) : undefined;
+      const page = link
+        ? cands.flatMap((p) => [`${p}.md`, `${p}.mdx`]).find((p) => files.hasFile(p))
+        : undefined;
       if (page !== undefined) return pass(claim, 'paths', [page]);
+      // A module specifier without its extension: `lib/telemetry/track` -> `track.ts`.
+      const module = claim.meta?.dir === 'true' ? undefined : moduleFile(cands, ctx);
+      if (module !== undefined) return pass(claim, 'paths', [module]);
       // In a site, `/x` is the site's URL root (public assets, generated pages), not the repo's.
       // Outside any docs site an extensionless link is a broken repo link, as it would be on GitHub.
       if (site !== undefined && (route || claim.meta?.anchor === 'root')) {
@@ -208,6 +233,12 @@ export const pathsCheck: Check = {
       if (claim.meta?.generated === 'true') {
         return unknown(claim, 'paths', 'described as generated', [target]);
       }
+      if (claim.meta?.external === 'true') {
+        return unknown(claim, 'paths', 'in another repository', [target]);
+      }
+      if (claim.meta?.example === 'true') {
+        return unknown(claim, 'paths', 'an example', [target]);
+      }
       if (claim.meta?.hedged === 'true') {
         return unknown(claim, 'paths', 'described as optional', [target]);
       }
@@ -216,6 +247,19 @@ export const pathsCheck: Check = {
       }
       if (isSkill(claim.file) && !inThisRepo(claim, cands, ctx)) {
         return unknown(claim, 'paths', OTHER_PROJECT, [target]);
+      }
+      // Tracked symlinks (`.agents/skills -> ../skills`) are one entry in git's file list.
+      if (cands.some((p) => p !== '' && existsSync(posix.join(ctx.index.root, p)))) {
+        return pass(claim, 'paths', [target]);
+      }
+      // `src/__tests__/x.test.ts` of a package named nearby, `../architecture/index.md` of
+      // another page: the path exists, relative to a dir the doc does not spell out.
+      if (
+        claim.meta?.anchor !== 'root' &&
+        claim.value.includes('/') &&
+        isSuffix(claim.value, ctx)
+      ) {
+        return unknown(claim, 'paths', 'may be relative to another dir', [target]);
       }
       // A bare name (`my_module.ts`, `src/`, `.server.tsx`) is the vaguest claim: a naming
       // convention, or a dir of every package. It fails only as a rename of one real file.

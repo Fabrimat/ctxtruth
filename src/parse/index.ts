@@ -45,7 +45,7 @@ const PACKAGE_MANAGER_COMMAND =
   /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno|regolith)\s+\S/;
 // ponytail: word test on the claim's line or paragraph; misses a "generated" said a paragraph away.
 const GENERATED =
-  /\b(?:(?:auto-?)?generated|generates?|created by|written by|output of|build output)\b/i;
+  /\b(?:(?:auto-?)?generated|generates?|created by|written by|output of|build output|overwrit(?:es|ten|ing))\b/i;
 // ponytail: one line of wording above a fence (or its first line) marks a counterexample.
 const COUNTEREXAMPLE =
   /❌|✗|🚫|\b(?:wrong|bad|incorrect|avoid|anti-?pattern|don'?t|do not)\b|^\W*before\W*$/i;
@@ -63,7 +63,13 @@ const PAST_AFTER =
   /^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?|package|script|module|workflow|config)\s+)?(?:(?:has|have)\s+been|was|were|is|got)\s+(?:now\s+)?(?:removed|deleted|renamed|moved|replaced|retired|dropped|gone)\b|^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?)\s+)?(?:no longer exists|does not exist anymore|is gone)\b/i;
 // "Document the flag in `docs/flags.md` if it exists", "`.claude/plans/` when present".
 const HEDGED =
-  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available))\b/i;
+  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available)|may (?:use|live in))\b|\((?:future|planned|proposed|upcoming|tbd)\)/i;
+// "[prisma/ignite](https://github.com/prisma/ignite) (`skills/.pilot/`)": right after a link to
+// another site, and "the private `supabase/troubleshooting` repo": paths of another repository.
+const AFTER_URL_LINK = /\]\((?:[a-z][a-z0-9+.-]*:)?\/\/[^)\s]*\)\W{0,4}$/i;
+const REPO_AFTER = /^[`)\]]*\s*(?:repo|repository)\b/i;
+// "**Example:**" above a list: its paths illustrate a convention.
+const EXAMPLE_INTRO = /^\W*(?:examples?|for example|e\.g\.)\W*$/i;
 // An import specifier: TypeScript's ESM convention names `helpers.ts` as `helpers.js`.
 const IMPORT_WORD = /\bimport(?:s|ed|ing)?\b/i;
 const COMPAT =
@@ -126,6 +132,14 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
       )
         meta = { ...meta, past: 'true' };
       if (HEDGED.test(item || line)) meta = { ...meta, hedged: 'true' };
+      const before = src.slice(Math.max(0, at - 200), at);
+      if (
+        externalLink > 0 ||
+        AFTER_URL_LINK.test(before) ||
+        REPO_AFTER.test(after.replace(/^[^`]*?`/, ''))
+      )
+        meta = { ...meta, external: 'true' };
+      if (exampleList > 0) meta = { ...meta, example: 'true' };
       if (IMPORT_WORD.test(line)) meta = { ...meta, import: 'true' };
     }
     if (kind === 'version' && source === 'inline-code') {
@@ -264,6 +278,9 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
   }
 
   let linkDepth = 0;
+  /** Inside a link to another site, or a list introduced as examples. */
+  let externalLink = 0;
+  let exampleList = 0;
 
   function visit(node: Nodes, muted: boolean): void {
     switch (node.type) {
@@ -306,11 +323,20 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
       item = src.slice(node.position?.start.offset, node.position?.end.offset);
       itemStart = node.position?.start.offset ?? 0;
     }
+    const external = node.type === 'link' && /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(node.url);
     if (node.type === 'link') linkDepth++;
+    if (external) externalLink++;
+    let prev: Nodes | undefined;
     for (const child of node.children) {
+      const example =
+        child.type === 'list' && prev?.type === 'paragraph' && EXAMPLE_INTRO.test(textOf(prev));
+      if (example) exampleList++;
       visit(child, muted || skip);
+      if (example) exampleList--;
       skip = child.type === 'html' && markerOf(child.value) === 'ignore';
+      prev = child;
     }
+    if (external) externalLink--;
     if (node.type === 'link') linkDepth--;
     item = outer;
     itemStart = outerStart;

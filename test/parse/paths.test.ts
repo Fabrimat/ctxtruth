@@ -325,3 +325,55 @@ describe('paths described as removed, optional or imported', () => {
     ]);
   });
 });
+
+describe('paths of another repository, examples and generated output', () => {
+  const meta = (md: string, key: string) =>
+    parseMarkdown(md, 'AGENTS.md')
+      .filter((c) => c.kind === 'path')
+      .map((c) => [c.value, c.meta?.[key] ?? '']);
+
+  it('marks paths inside or right after a link to another site, or named as a repo', () => {
+    const md = [
+      'Drive skills and [`docs/drive/`](https://github.com/acme/ignite/tree/main/docs/drive) live in [acme/ignite](https://github.com/acme/ignite) (`skills/.pilot/`); this repo keeps `skills/drive-plan/`.',
+      '',
+      'It fetches pages from the private `acme/troubleshooting` repo into `src/pages/`.',
+    ].join('\n');
+    expect(meta(md, 'external')).toEqual([
+      ['docs/drive', 'true'],
+      ['skills/.pilot', 'true'],
+      ['skills/drive-plan', ''],
+      ['acme/troubleshooting', 'true'],
+      ['src/pages', ''],
+    ]);
+  });
+
+  it('marks the paths of a list introduced as examples', () => {
+    const md = [
+      '**Example:**',
+      '',
+      '- Old: `packages/sql-target/src/registry.ts`',
+      '- New: `packages/sql/operations/src/index.ts`',
+      '',
+      'Steps:',
+      '',
+      '- Edit `src/index.ts`.',
+    ].join('\n');
+    expect(meta(md, 'example')).toEqual([
+      ['packages/sql-target/src/registry.ts', 'true'],
+      ['packages/sql/operations/src/index.ts', 'true'],
+      ['src/index.ts', ''],
+    ]);
+  });
+
+  it('marks planned paths as optional and overwritten output as generated', () => {
+    expect(meta('- `packages/ext/sql/views/` -> `@acme/views` (future)', 'hedged')).toEqual([
+      ['packages/ext/sql/views', 'true'],
+    ]);
+    expect(meta('Work in the wider repo may use `.agents/specs/`.', 'hedged')).toEqual([
+      ['.agents/specs', 'true'],
+    ]);
+    expect(meta('Each run overwrites `bundle-size/results/current.json`.', 'generated')).toEqual([
+      ['bundle-size/results/current.json', 'true'],
+    ]);
+  });
+});

@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ### Changed
 
+- Paths: a link to a page named after a file (`root.tsx` for `root.tsx.md`), an extensionless module specifier (`lib/telemetry/track` for `track.ts`) and a path through a tracked symlink pass; a missing path that exists below another dir, sits right after a link to another site, is named as another repository, illustrates a list introduced as an example, is planned ("(future)", "may use"), is overwritten by a run or is a `YourService` placeholder is `unknown`. Found by rerunning the 26-repository study on fresh clones, which now reports 43 findings, all true positives (it said 10 before; fresh clones gave 80 with the same version, 40 of them false).
 - Paths the prose says were removed ("`x/` has been removed", "the deleted ... `x`"), hedges as optional ("if it exists", "when present") or that are placeholders (`ComponentName/`, `plugin-name.md`) are `unknown`, and a `.js` path on a line about imports passes when its `.ts` source exists.
 - `pnpm view`, `info` and `show` are not scripts, and a binary is found in a package scoped under its own name (`dotenvx` in `@dotenvx/dotenvx`).
 - Snippets: a re-export the importing package cannot resolve in its own module mode (an extensionless `export * from './constants'` in an ESM package under NodeNext) is `unknown` instead of failing as a missing export.
