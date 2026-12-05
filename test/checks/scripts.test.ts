@@ -224,3 +224,28 @@ describe('scripts check without a package.json', () => {
     ]);
   });
 });
+
+describe('scripts check: skills', () => {
+  const skill = '.claude/skills/scaffold/SKILL.md';
+
+  it('is unknown for a missing script, which may belong to the project the skill describes', async () => {
+    for (const c of [
+      claim('mastra:dev', { file: skill }),
+      claim('start', {
+        file: '.agents/skills/app/SKILL.md',
+        meta: { pm: 'pnpm', recursive: 'true' },
+      }),
+    ]) {
+      expect(await run(c), c.value).toMatchObject({
+        status: 'unknown',
+        reason: 'a skill may describe another project',
+      });
+    }
+  });
+
+  it('still fails a script missing from a package the command names', async () => {
+    const c = claim('gen', { file: skill, meta: { filter: '@acme/foo' } });
+    expect((await run(c)).status).toBe('fail');
+    expect((await run(claim('build', { file: skill }))).status).toBe('pass');
+  });
+});

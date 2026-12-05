@@ -13,6 +13,14 @@ export interface CliIO {
   cwd: string;
   isTTY: boolean;
   env: NodeJS.ProcessEnv;
+  /** Reads all of stdin (`--hook`). Defaults to the process stdin. */
+  stdin?: () => Promise<string>;
+}
+
+async function readStdin(): Promise<string> {
+  let text = '';
+  for await (const chunk of process.stdin) text += String(chunk);
+  return text;
 }
 
 type Format = 'text' | 'json' | 'sarif' | 'markdown' | 'agent';
@@ -38,6 +46,7 @@ interface CheckFlags {
   llmDump?: string;
   checks?: string;
   fast?: boolean;
+  hook?: boolean;
   color: boolean;
 }
 
@@ -134,6 +143,10 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     )
     .option('--checks <ids>', 'comma-separated checks to run (default: every enabled check)')
     .option('--fast', 'skip the checks that load the TypeScript compiler (symbols, snippets)')
+    .option(
+      '--hook',
+      'run as a coding agent hook: read the hook JSON on stdin, check the edited doc (or the docs changed in the working tree), report to stderr and exit 2 on findings',
+    )
     .option('--verbose', 'also list claims that could not be verified')
     .option('--llm', 'also judge doc sections against the code with a model (needs an API key)')
     .addOption(
@@ -152,7 +165,32 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
     .option('--llm-dump <dir>', 'debug: write the prompts and responses of --llm to this directory')
     .option('--no-color', 'disable coloured output')
     .exitOverride()
-    .action(async (paths: string[], flags: CheckFlags) => {
+    .action(async (args: string[], flags: CheckFlags) => {
+      let paths = args;
+      if (flags.hook) {
+        if (flags.llm || flags.fix || flags.patch !== undefined) {
+          throw new Error('--hook cannot be combined with --llm, --fix or --patch');
+        }
+        try {
+          const { changedDocs, hookTarget } = await import('./hook.js');
+          const target = hookTarget(await (io.stdin ?? readStdin)());
+          const root = resolve(io.cwd, flags.root ?? '.');
+          const files =
+            target.kind === 'files'
+              ? target.files
+              : target.kind === 'changed'
+                ? await changedDocs(root)
+                : [];
+          // Nothing to check: stay silent, the agent goes on.
+          if (files.length === 0) return;
+          paths = [...args, ...files];
+        } catch (err) {
+          // A hook that fails must not block the agent: report and exit 1 (non-blocking).
+          io.stderr(`ctxtruth: ${err instanceof Error ? err.message : String(err)}\n`);
+          code = 1;
+          return;
+        }
+      }
       const fix = flags.fix === true || flags.patch !== undefined;
       const llm = flags.llm === true || fix;
       if (flags.llmDump !== undefined && !llm) {
@@ -187,6 +225,15 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
           },
         }),
       });
+      if (flags.hook) {
+        const failOn: Severity | 'none' = flags.failOn ?? config.failOn;
+        const failed = exceeds(report.summary.errors, report.summary.warnings, failOn);
+        // Exit 2 hands stderr to the agent (Claude Code hooks); a clean doc says nothing.
+        if (failed)
+          io.stderr(formatReport(report, 'agent', { color: false, verbose: false, descriptions }));
+        code = failed ? 2 : 0;
+        return;
+      }
       if (paths.length > 0 && report.files.length === 0) {
         // A typo in a CI path argument must not pass silently.
         io.stderr(`warning: no target documents matched ${paths.join(', ')}\n`);
@@ -312,7 +359,8 @@ export async function main(argv: string[], io: CliIO): Promise<number> {
       return err.exitCode === 0 ? 0 : 2;
     }
     io.stderr(`error: ${err instanceof Error ? err.message : String(err)}\n`);
-    return 2;
+    // In a hook, exit 2 would block the agent with an error that is not about its docs.
+    return argv.includes('--hook') ? 1 : 2;
   }
 }
 

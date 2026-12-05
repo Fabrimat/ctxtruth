@@ -8,6 +8,49 @@ import type { Finding } from '../../src/types.js';
 
 const fixture = (name: string): string => resolve(import.meta.dirname, '../fixtures', name);
 
+describe('check() on the skills fixture', () => {
+  it('checks skills by default and reports only drift in the project skill', async () => {
+    const { report } = await check({ root: fixture('skills') });
+    expect(report.files.map((f) => f.file)).toEqual([
+      '.agents/skills/scaffold-app/SKILL.md',
+      '.claude/skills/release/SKILL.md',
+      '.codex/skills/upgrade/SKILL.md',
+      'docs/guide.md',
+    ]);
+    expect(report.findings.map((f) => [f.file, f.line, f.checkId, f.message])).toEqual([
+      [
+        '.claude/skills/release/SKILL.md',
+        9,
+        'paths',
+        'Path `references/checklist.md` does not exist (did you mean `.claude/skills/release/references/notes.md`?)',
+      ],
+      [
+        '.claude/skills/release/SKILL.md',
+        10,
+        'paths',
+        'Path `.github/workflows/release.yml` does not exist',
+      ],
+    ]);
+  });
+
+  it('marks what the scaffolding skill says about its own app as unknown', async () => {
+    const { report } = await check({ root: fixture('skills') });
+    const scaffold = report.files.find((f) => f.file === '.agents/skills/scaffold-app/SKILL.md');
+    expect(scaffold?.results.map((r) => [r.claim.value, r.status, r.reason])).toEqual([
+      ['src/server.ts', 'unknown', 'a skill may describe another project'],
+      ['docs/deploy.md', 'unknown', 'a skill may describe another project'],
+      ['.claude/settings.json', 'unknown', 'a skill may describe another project'],
+      ['references/schema.md', 'unknown', 'a skill may describe another project'],
+      ['acme/widgets', 'unknown', 'not a repository path'],
+      ['docs/ci/chore/build', 'unknown', 'a skill may describe another project'],
+      ['vite', 'unknown', 'a skill may describe another project'],
+      ['formatTimeStamp', 'unknown', 'a skill may describe another project'],
+      ['Config.reload', 'unknown', 'a skill may describe another project'],
+      ['zod@3', 'unknown', 'a skill may describe another project'],
+    ]);
+  });
+});
+
 describe('check() on the drift fixture', () => {
   const expected: Finding[] = [
     {

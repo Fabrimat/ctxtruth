@@ -5,8 +5,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+
+- Skills are in the default targets: any `SKILL.md` under `.claude/skills/`, `.agents/skills/` or `.codex/skills/`, at any depth. A skill often describes another project, so its missing paths fail only under a specific dir of the repository (at least two levels deep) or a dir of the skill named by a link, and scripts, `pnpm exec` binaries, symbols and versions it names but the repository lacks are `unknown`, unless the command names a workspace package.
+- `check --hook` for Claude Code and Codex hooks: reads the hook payload on stdin, checks the edited doc (`PostToolUse`, including Codex `apply_patch`) or the docs changed since `HEAD` (`Stop`), and exits 2 with the `agent` report on stderr on findings, 0 otherwise, 1 when the hook itself fails. [docs/agents.md](docs/agents.md) has the settings, a git hook for other agents and a skill.
+
 ### Changed
 
+- Paths the prose says were removed ("`x/` has been removed", "the deleted ... `x`"), hedges as optional ("if it exists", "when present") or that are placeholders (`ComponentName/`, `plugin-name.md`) are `unknown`, and a `.js` path on a line about imports passes when its `.ts` source exists.
+- `pnpm view`, `info` and `show` are not scripts, and a binary is found in a package scoped under its own name (`dotenvx` in `@dotenvx/dotenvx`).
+- Snippets: a re-export the importing package cannot resolve in its own module mode (an extensionless `export * from './constants'` in an ESM package under NodeNext) is `unknown` instead of failing as a missing export.
 - Plans, specs, analyses, research notes, dated notes and `archive/` dirs are skipped by the default targets, like decision records: `plans/`, `specs/`, `analysis/`, `research/`, `proposals/` and `rfcs/` dirs, and `*-plan.md`, `ROADMAP.md` or `2026-06-24-*.md` files.
 - Paths the prose right before them puts in the past ("moved from", "formerly", "phase 10 said") are `unknown`.
 - Snippets: a missing export of a module that re-exports a package wholesale (`export * from '@prisma/client'`) is `unknown`.

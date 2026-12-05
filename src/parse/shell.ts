@@ -182,7 +182,7 @@ const PNPM_BUILTINS = new Set(
     'add i install update up upgrade remove rm uninstall un link ln unlink import rebuild rb prune ' +
     'fetch patch patch-commit patch-remove audit outdated list ls ll why licenses exec dlx create init ' +
     'publish pack setup env store config c get set root bin help server deploy doctor cache self-update ' +
-    'approve-builds ignored-builds catalog'
+    'approve-builds ignored-builds catalog view info show'
   ).split(' '),
 );
 

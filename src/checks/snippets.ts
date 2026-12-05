@@ -189,8 +189,10 @@ function reexported(
   options: Parameters<TS['resolveModuleName']>[2],
   host: Parameters<TS['resolveModuleName']>[3],
   seen = new Set<string>(),
+  mode?: ReturnType<TS['getModeForUsageLocation']>,
 ): string | undefined {
-  const file = ts.resolveModuleName(spec, from, options, host).resolvedModule?.resolvedFileName;
+  const file = ts.resolveModuleName(spec, from, options, host, undefined, undefined, mode)
+    .resolvedModule?.resolvedFileName;
   if (file === undefined || file.includes('/node_modules/') || seen.has(file)) return undefined;
   seen.add(file);
   const sf = program.getSourceFile(file);
@@ -198,10 +200,21 @@ function reexported(
     if (!ts.isExportDeclaration(st) || st.exportClause !== undefined) continue;
     const target = st.moduleSpecifier;
     if (target === undefined || !ts.isStringLiteral(target)) continue;
-    const next = ts.resolveModuleName(target.text, file, options, host).resolvedModule;
+    // In the importing file's mode: an ESM package (`"type": "module"`) under NodeNext does not
+    // resolve an extensionless `./constants`, so its names are missing from the program too.
+    const mode = sf === undefined ? undefined : ts.getModeForUsageLocation(sf, target, options);
+    const next = ts.resolveModuleName(
+      target.text,
+      file,
+      options,
+      host,
+      undefined,
+      undefined,
+      mode,
+    ).resolvedModule;
     // A package outside the repository, or a module that does not resolve (not generated yet).
     if (next === undefined || next.resolvedFileName.includes('/node_modules/')) return target.text;
-    const inner = reexported(ts, program, target.text, file, options, host, seen);
+    const inner = reexported(ts, program, target.text, file, options, host, seen, mode);
     if (inner !== undefined) return inner;
   }
   return undefined;
