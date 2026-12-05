@@ -50,6 +50,7 @@ Use real-looking code (20 lines or more) and keep the label balance between 40% 
 pnpm build
 node evals/run.ts --dry-run          # no calls: worst-case cost per model
 node evals/run.ts --repeats 3 --max-cost 5
+node evals/run.ts --provider openai --models gpt-6-luna,gpt-6.2-sol --repeats 3 --max-cost 3
 ```
 
 Options: `--models a,b` (default `claude-haiku-5-5,claude-sonnet-5-5`; required for `--provider openai`), `--provider anthropic|openai`, `--repeats N` (3), `--max-cost USD` (5), `--cases <glob on ids>`, `--dry-run`.
