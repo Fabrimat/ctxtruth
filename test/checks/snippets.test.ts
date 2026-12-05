@@ -203,6 +203,31 @@ describe('snippets check', () => {
     expect(small?.status).toBe('fail');
   });
 
+  it('is unknown when an ESM package re-exports an extensionless module NodeNext cannot resolve', async () => {
+    const files = {
+      'tsconfig.json': JSON.stringify({
+        compilerOptions: { module: 'nodenext', moduleResolution: 'nodenext', strict: true },
+      }),
+      'package.json': '{"name":"root"}',
+      'packages/stores/package.json': JSON.stringify({
+        name: '@acme/stores',
+        type: 'module',
+        types: 'src/index.ts',
+      }),
+      'packages/stores/src/index.ts': "export * from './constants';\n",
+      'packages/stores/src/constants.ts': "export const STORES = { ROOT: 'root' };\n",
+    };
+    const pkgs = [
+      { dir: '', name: 'root' },
+      { dir: 'packages/stores', name: '@acme/stores' },
+    ];
+    const [r] = await run(files, [snip("import { STORES } from '@acme/stores';\nSTORES;")], pkgs);
+    expect(r?.status).toBe('unknown');
+    expect(r?.reason).toBe(
+      're-exports `./constants`, whose exports may be generated or not installed',
+    );
+  });
+
   it('is unknown for a missing export of a package that re-exports generated code', async () => {
     const files = {
       'tsconfig.json': TSCONFIG,
