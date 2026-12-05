@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
+import { mkdirSync, symlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathsCheck } from '../../src/checks/paths.js';
 import type { Claim } from '../../src/types.js';
 import { makeClaim, makeCtx, makeIndex } from '../helpers/repo.js';
@@ -380,5 +382,118 @@ describe('paths check: skills', () => {
 
   it('keeps the usual rules for the same paths outside a skill', async () => {
     expect((await run(claim('docs/deploy.md')))?.status).toBe('fail');
+  });
+});
+
+describe('paths check: pages, module specifiers, links through symlinks, other dirs', () => {
+  const index = makeIndex({
+    files: [
+      'docs/api/conventions/root.tsx.md',
+      'apps/studio/lib/telemetry/track.ts',
+      'apps/studio/hooks/misc/index.tsx',
+      'packages/scheduler/src/__tests__/purity.test.ts',
+      'docs/docs/architecture/index.md',
+      'packages/nodes/README.md',
+    ],
+  });
+  const run = async (c: Claim) => (await pathsCheck.run([c], makeCtx(index)))[0];
+
+  it('passes a link to a page named after a file', async () => {
+    const c = claim('../api/conventions/root.tsx', {
+      file: 'docs/guides/special-files.md',
+      source: 'link',
+    });
+    expect(await run(c)).toMatchObject({
+      status: 'pass',
+      resolvedFiles: ['docs/api/conventions/root.tsx.md'],
+    });
+    // Inline code is not a link: the file itself must exist.
+    expect((await run(claim('docs/api/conventions/root.tsx')))?.status).toBe('fail');
+  });
+
+  it('passes an extensionless module specifier, to a file or an index', async () => {
+    const at = { file: 'apps/studio/AGENTS.md', meta: { shape: 'weak' } };
+    expect(await run(claim('lib/telemetry/track', at))).toMatchObject({
+      status: 'pass',
+      resolvedFiles: ['apps/studio/lib/telemetry/track.ts'],
+    });
+    expect((await run(claim('hooks/misc', at)))?.status).toBe('pass');
+  });
+
+  it('is unknown for a path that exists below another dir', async () => {
+    for (const c of [
+      claim('src/__tests__/purity.test.ts', { file: 'packages/engine/AGENTS.md' }),
+      claim('../architecture/index.md', { file: 'docs/AGENTS.md' }),
+    ]) {
+      expect(await run(c), c.value).toMatchObject({
+        status: 'unknown',
+        reason: 'may be relative to another dir',
+      });
+    }
+  });
+
+  it('is unknown for a placeholder, an example or a path of another repository', async () => {
+    expect(await run(claim('packages/nodes/YourService/'))).toMatchObject({
+      reason: 'placeholder name',
+    });
+    expect(await run(claim('packages/nodes/x.ts', { meta: { example: 'true' } }))).toMatchObject({
+      reason: 'an example',
+    });
+    expect(await run(claim('packages/nodes/y.ts', { meta: { external: 'true' } }))).toMatchObject({
+      reason: 'in another repository',
+    });
+  });
+
+  it.skipIf(process.platform === 'win32')(
+    'passes a path through a tracked symlink that stays inside the repo, not an untracked file',
+    async () => {
+      const repo = makeTmpRepo(
+        { 'skills/opt/SKILL.md': '# Opt\n', 'stray/x.md': '' },
+        { git: true },
+      );
+      onTestFinished(repo.cleanup);
+      const outside = makeTmpRepo({ 'secret.md': '' });
+      onTestFinished(outside.cleanup);
+      mkdirSync(join(repo.dir, '.agents'));
+      symlinkSync('../skills', join(repo.dir, '.agents', 'skills'));
+      symlinkSync(outside.dir, join(repo.dir, 'escape'));
+      repo.git('add', '-A');
+      // `escape/x` makes `escape` an indexed dir, so only the realpath check stops a pass.
+      const files = ['.agents/skills', 'escape/x', 'skills/opt/SKILL.md', 'stray/x.md'];
+      const ctx = makeCtx(makeIndex({ files, root: repo.dir }));
+      const verdicts = await pathsCheck.run(
+        [claim('.agents/skills/opt/SKILL.md'), claim('escape/secret.md'), claim('stray/y/x.md')],
+        ctx,
+      );
+      // The escaping symlink never passes; an untracked file on disk does not count.
+      expect(verdicts.map((r) => r.status)).toEqual(['pass', 'fail', 'fail']);
+    },
+  );
+
+  it('passes a submodule and is unknown inside it', async () => {
+    const repo = makeTmpRepo({ 'README.md': '' }, { git: true });
+    onTestFinished(repo.cleanup);
+    repo.git('update-index', '--add', '--cacheinfo', `160000,${'a'.repeat(40)},vendor/lib`);
+    const ctx = makeCtx(makeIndex({ files: ['README.md', 'vendor/lib'], root: repo.dir }));
+    const [sub, inner] = await pathsCheck.run(
+      [claim('vendor/lib/', { meta: { dir: 'true' } }), claim('vendor/lib/src/a.ts')],
+      ctx,
+    );
+    expect(sub?.status).toBe('pass');
+    expect(inner).toMatchObject({ status: 'unknown', reason: 'inside a submodule' });
+  });
+
+  it('keeps Markdown links out of the inline-code readings', async () => {
+    const link = { source: 'link' as const };
+    expect((await run(claim('docs/architecture/index.md', link)))?.status).toBe('fail');
+    expect(
+      (await run(claim('docs/logo.png', { meta: { external: 'true' }, ...link })))?.status,
+    ).toBe('fail');
+  });
+
+  it('is unknown for a placeholder in any segment', async () => {
+    expect(await run(claim('packages/nodes/YourService/index.ts'))).toMatchObject({
+      reason: 'placeholder name',
+    });
   });
 });
