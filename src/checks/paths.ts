@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { posix } from 'node:path';
 import { closest, isRename } from '../util/distance.js';
 import type { Check, CheckContext, CheckResult, Claim } from '../types.js';
-import { docDir, fail, pass, unknown } from './result.js';
+import { docDir, fail, isSkill, OTHER_PROJECT, pass, unknown } from './result.js';
 import { clean } from '../git/diff.js';
 import { siteOf } from '../index/sites.js';
 
@@ -119,6 +119,41 @@ function suggest(
     : { hint: ` (did you mean \`${near}\`?)`, suggestion: near };
 }
 
+/** `ComponentName/`, `plugin-name.local.md`: a name to fill in, not a file. */
+const PLACEHOLDER = /^[A-Z][A-Za-z]*Name(?:\.|$)|[-_]name(?:[-_.]|$)/;
+
+/** The `.ts` source a `.js` import specifier names (`./helpers.js` -> `./helpers.ts`). */
+function tsSource(cands: string[], ctx: CheckContext): string | undefined {
+  const ext = /\.([cm]?)js(x?)$/;
+  return cands
+    .filter((p) => ext.test(p))
+    .flatMap((p) => [p.replace(ext, '.$1ts$2'), p.replace(ext, '.$1tsx')])
+    .find((p) => ctx.index.files.hasFile(p));
+}
+
+/**
+ * Whether a missing path in a skill is about this repository. Skills are often written for
+ * other projects (a generic skill, one copied from another repo, the project a skill scaffolds),
+ * and `docs/`, `src/` or `.claude/` exist almost everywhere. It is when the path's parent is a
+ * specific dir of the repo, at least two levels deep (`.github/workflows/`, `docs/upgrading/`),
+ * or a dir of the skill itself named by a Markdown link (`[ref](references/api.md)`). Vague
+ * names (`supabase/supabase`, a branch `docs/my-change`) and suffixes of an existing path
+ * (`scripts/search/` for `apps/docs/scripts/search/`) are not.
+ */
+function inThisRepo(claim: Claim, cands: string[], ctx: CheckContext): boolean {
+  if (claim.meta?.shape === 'weak') return false;
+  const { files } = ctx.index;
+  const tail = `/${claim.value.replace(/^(?:\.\.?\/)+/, '')}`;
+  if (files.files.some((f) => f.endsWith(tail) || f.includes(`${tail}/`))) return false;
+  const skill = docDir(claim.file);
+  return cands.some((p) => {
+    const parent = docDir(p);
+    if (!files.hasDir(parent)) return false;
+    if (p.startsWith(`${skill}/`)) return claim.source === 'link';
+    return parent.split('/').length >= 2;
+  });
+}
+
 export const pathsCheck: Check = {
   id: 'paths',
   kinds: ['path'],
@@ -135,6 +170,9 @@ export const pathsCheck: Check = {
           : p === '' || files.hasFile(p) || files.hasDir(p),
       );
       if (found !== undefined) return pass(claim, 'paths', [found]);
+      // `import ... from './helpers.js'`: TypeScript's ESM specifiers name the `.ts` source.
+      const source = claim.meta?.import === 'true' ? tsSource(cands, ctx) : undefined;
+      if (source !== undefined) return pass(claim, 'paths', [source]);
       // Site links name pages without their extension: `/config/pool`, `../guide/reporters`
       // (`<p>/index.md` already passed as the directory `<p>`).
       const route = link && posix.extname(claim.value) === '';
@@ -164,8 +202,20 @@ export const pathsCheck: Check = {
       const { claim, cands } = r;
       const [target = ''] = cands;
       if (cands.some((p) => ignored.has(p))) return unknown(claim, 'paths', 'gitignored', [target]);
+      if (claim.meta?.past === 'true') {
+        return unknown(claim, 'paths', 'described as a past location', [target]);
+      }
       if (claim.meta?.generated === 'true') {
         return unknown(claim, 'paths', 'described as generated', [target]);
+      }
+      if (claim.meta?.hedged === 'true') {
+        return unknown(claim, 'paths', 'described as optional', [target]);
+      }
+      if (PLACEHOLDER.test(posix.basename(claim.value))) {
+        return unknown(claim, 'paths', 'placeholder name', [target]);
+      }
+      if (isSkill(claim.file) && !inThisRepo(claim, cands, ctx)) {
+        return unknown(claim, 'paths', OTHER_PROJECT, [target]);
       }
       // A bare name (`my_module.ts`, `src/`, `.server.tsx`) is the vaguest claim: a naming
       // convention, or a dir of every package. It fails only as a rename of one real file.

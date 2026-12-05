@@ -160,17 +160,25 @@ export async function collectClaims(
     const site = siteOf(f, index.sites);
     const skip = site ? { dir: site.dir, reason: `${site.kind} site` } : historyOf(f);
     if (skip === undefined) return true;
-    const s = skipped.get(skip.dir) ?? { ...skip, files: 0 };
+    const key = `${skip.dir}\0${skip.reason}`;
+    const s = skipped.get(key) ?? { ...skip, files: 0 };
     s.files++;
-    skipped.set(skip.dir, s);
+    skipped.set(key, s);
     return false;
   });
   const claims: Claim[] = [];
+  const readable: string[] = [];
   for (const file of docFiles) {
-    const text = await readFile(join(index.root, file), 'utf8');
+    let text: string;
+    try {
+      text = await readFile(join(index.root, file), 'utf8');
+    } catch {
+      continue; // a dangling symlink or an unreadable file: nothing to check
+    }
+    readable.push(file);
     claims.push(...parseMarkdown(text, file, parse));
   }
-  return { claims, docFiles, skipped: [...skipped.values()] };
+  return { claims, docFiles: readable, skipped: [...skipped.values()] };
 }
 
 /** Runs every enabled check on `claims`, which may come from another commit than `index`. */

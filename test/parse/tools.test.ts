@@ -139,3 +139,25 @@ describe('inline code', () => {
     expect(claims.map((c) => c.meta)).toEqual([{ pm: 'make', dir: 'app', cd: 'true' }]);
   });
 });
+
+describe('regolith', () => {
+  it.each([
+    ['regolith run build', [script('build', { pm: 'regolith', target: 'profile' })]],
+    ['regolith watch', [command('regolith')]],
+    ['regolith watch dev', [script('dev', { pm: 'regolith', target: 'profile' })]],
+    ['regolith apply-filter fmt', [script('fmt', { pm: 'regolith', target: 'filter' })]],
+    ['regolith install system_template', [command('regolith')]],
+  ])('%s', (line, expected) => {
+    expect(fromLine(line)).toEqual(expected);
+  });
+
+  it('reads lowercase filter and profile names in prose', () => {
+    const md =
+      'The `texture_list` filter runs in the `build` profile, unlike `PromptBuilder` filter.';
+    expect(parseMarkdown(md, 'CLAUDE.md').map((c) => [c.kind, c.value, c.meta])).toEqual([
+      ['script', 'texture_list', { pm: 'regolith', target: 'filter', prose: 'true' }],
+      ['script', 'build', { pm: 'regolith', target: 'profile', prose: 'true' }],
+      ['symbol', 'PromptBuilder', { shape: 'weak' }],
+    ]);
+  });
+});

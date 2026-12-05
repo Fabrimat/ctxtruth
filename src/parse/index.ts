@@ -37,9 +37,12 @@ interface Pos {
 
 const FENCE_LANGS = new Set(['sh', 'bash', 'shell', 'zsh', 'console', 'shellsession']);
 const CONSOLE_LANGS = new Set(['console', 'shellsession']);
+const REGOLITH_NOUN = /^ (filter|profile)\b/i;
+// Lowercase only: a PascalCase name before "filter" is more likely a class (a symbol claim).
+const REGOLITH_NAME = /^[a-z][a-z0-9_-]*$/;
 const SNIPPET_LANGS = new Set(['ts', 'typescript', 'tsx', 'mts', 'cts']);
 const PACKAGE_MANAGER_COMMAND =
-  /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno)\s+\S/;
+  /^(?:npm|pnpm|yarn|bun|npx)(?=\s|$)|^(?:mise|make|just|cargo|go|uv|poetry|deno|regolith)\s+\S/;
 // ponytail: word test on the claim's line or paragraph; misses a "generated" said a paragraph away.
 const GENERATED =
   /\b(?:(?:auto-?)?generated|generates?|created by|written by|output of|build output)\b/i;
@@ -51,6 +54,18 @@ const COUNTEREXAMPLE =
 const BOUND_BEFORE =
   /\b(?:as of|since|from|up from|before|until|prior to|older than|newer than|at least|introduced in|added in|deprecated in|removed in|starting (?:with|from|in))\s*[`(]*$/i;
 const BOUND_AFTER = /^[`)]*\s*(?:\+|or (?:later|newer|above|higher)|and (?:later|newer|above|up))/i;
+// ponytail: wording right before the path in its paragraph (or line); a past said earlier is missed.
+// "moved the Dockerfile from `ops/Dockerfile`", "formerly `lib/`", "phase 10 said `apps/vscode`".
+const PAST_BEFORE =
+  /(?:\b(?:moved|renamed|migrated|relocated|copied|ported|extracted|split)\b[^.;:!?]{0,60}\bfrom|\b(?:the|an?)\s+(?:deleted|removed|retired|obsolete|defunct)\b[^.;:!?`]{0,40}(?:`[^`]*`[^.;:!?`]{0,40})?|\b(?:deleted|removed|retired|dropped)(?:\s+(?:the|file|folder|dir(?:ectory)?))*|\b(?:formerly|previously|originally|once|said|used to be(?:\s+(?:in|at|under|called|named))?)|\b(?:was|were)\s+(?:in|at|under|called|named)|\b(?:old|legacy|former|previous)\s+(?:path|location|name|file|folder|dir(?:ectory)?)(?:\s+(?:was|of))?)\s*[`([]*$/i;
+// "`packages/ui/src/scss/` has been removed", "`lib/old.ts` was deleted", "... no longer exists".
+const PAST_AFTER =
+  /^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?|package|script|module|workflow|config)\s+)?(?:(?:has|have)\s+been|was|were|is|got)\s+(?:now\s+)?(?:removed|deleted|renamed|moved|replaced|retired|dropped|gone)\b|^[`)\]]*\s*(?:(?:folder|file|dir(?:ectory)?)\s+)?(?:no longer exists|does not exist anymore|is gone)\b/i;
+// "Document the flag in `docs/flags.md` if it exists", "`.claude/plans/` when present".
+const HEDGED =
+  /\b(?:if (?:it|they|one|that|the (?:file|folder|dir(?:ectory)?)) exists?|if (?:present|available)|when (?:present|available|it exists)|where (?:present|available))\b/i;
+// An import specifier: TypeScript's ESM convention names `helpers.ts` as `helpers.js`.
+const IMPORT_WORD = /\bimport(?:s|ed|ing)?\b/i;
 const COMPAT =
   /\b(?:do(?:es)? not support|doesn'?t support|don'?t support|incompatible|not compatible)\b/i;
 const FRONTMATTER = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/;
@@ -84,8 +99,9 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     return { line: i + 1, col: offset - (lineStarts[i] as number) + 1 };
   };
 
-  /** Source text of the paragraph being visited. */
+  /** Source text of the paragraph being visited, and its offset. */
   let item = '';
+  let itemStart = 0;
 
   const add = (
     kind: ClaimKind,
@@ -97,6 +113,20 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     // A file the docs say is generated or created may legitimately be missing from the checkout.
     if (kind === 'path' && (GENERATED.test(lines[pos.line - 1] ?? '') || GENERATED.test(item))) {
       meta = { ...meta, generated: 'true' };
+    }
+    if (kind === 'path' && source !== 'fence') {
+      const at = (lineStarts[pos.line - 1] ?? 0) + pos.col - 1;
+      const from =
+        item !== '' && itemStart <= at ? Math.max(itemStart, at - 120) : at - pos.col + 1;
+      const line = lines[pos.line - 1] ?? '';
+      const after = line.slice(pos.col - 1 + value.length);
+      if (
+        PAST_BEFORE.test(src.slice(from, at).replace(/\s+/g, ' ')) ||
+        PAST_AFTER.test(after.replace(/^[^`]*?`/, '`').replace(/^`/, ''))
+      )
+        meta = { ...meta, past: 'true' };
+      if (HEDGED.test(item || line)) meta = { ...meta, hedged: 'true' };
+      if (IMPORT_WORD.test(line)) meta = { ...meta, import: 'true' };
     }
     if (kind === 'version' && source === 'inline-code') {
       const line = lines[pos.line - 1] ?? '';
@@ -151,6 +181,16 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
         add(c.kind, c.value, posAt(base + c.index), 'inline-code', c.meta);
       }
       return;
+    }
+    // "the `build` profile", "the `texture_list` filter": Regolith names in prose.
+    const end = node.position?.end.offset;
+    const noun = end === undefined ? undefined : REGOLITH_NOUN.exec(src.slice(end, end + 12))?.[1];
+    if (noun !== undefined && REGOLITH_NAME.test(code)) {
+      return add('script', code, posAt(base), 'inline-code', {
+        pm: 'regolith',
+        target: noun.toLowerCase(),
+        prose: 'true',
+      });
     }
     const parts = inlinePath(code);
     if (parts) return addPath(parts, posAt(base), 'inline-code');
@@ -261,8 +301,10 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     if (!('children' in node)) return;
     let skip = false;
     const outer = item;
+    const outerStart = itemStart;
     if (node.type === 'paragraph') {
       item = src.slice(node.position?.start.offset, node.position?.end.offset);
+      itemStart = node.position?.start.offset ?? 0;
     }
     if (node.type === 'link') linkDepth++;
     for (const child of node.children) {
@@ -271,6 +313,7 @@ export function parseMarkdown(text: string, file: string, opts: ParseOptions = {
     }
     if (node.type === 'link') linkDepth--;
     item = outer;
+    itemStart = outerStart;
   }
 
   visit(tree, false);

@@ -51,6 +51,13 @@ const llmSchema = z.strictObject({
   pricing: z.record(z.string(), price).default({}),
 });
 
+/** Agent skills (Claude Code, the Agent Skills standard, Codex), in any package of the repo. */
+export const SKILL_TARGETS: readonly string[] = [
+  '**/.claude/skills/**/SKILL.md',
+  '**/.agents/skills/**/SKILL.md',
+  '**/.codex/skills/**/SKILL.md',
+];
+
 /** Agent instruction files: checked wherever they live, documentation sites included. */
 export const AGENT_TARGETS: readonly string[] = [
   'AGENTS.md',
@@ -60,6 +67,7 @@ export const AGENT_TARGETS: readonly string[] = [
   '.cursor/rules/**/*.md',
   '.cursor/rules/**/*.mdc',
   '.github/copilot-instructions.md',
+  ...SKILL_TARGETS,
 ];
 
 /** Used when `targets` is unset, which also leaves documentation sites out. */

@@ -1,5 +1,5 @@
 import type { Check, PackageInfo } from '../types.js';
-import { fail, packageJsonPath, pass, unknown } from './result.js';
+import { fail, inSkill, packageJsonPath, pass, unknown } from './result.js';
 
 export const SYSTEM_BINARIES: ReadonlySet<string> = new Set(
   `git cd ls cat echo export mkdir rm cp mv curl wget docker docker-compose podman make cmake node npm pnpm
@@ -21,7 +21,8 @@ const BIN_PACKAGES: Readonly<Record<string, readonly string[]>> = {
 };
 
 export function provider(bin: string, all: PackageInfo[]): PackageInfo | undefined {
-  const names = [bin, ...(BIN_PACKAGES[bin] ?? [])];
+  // `dotenvx` from `@dotenvx/dotenvx`: a package scoped under its own name.
+  const names = [bin, `@${bin}/${bin}`, ...(BIN_PACKAGES[bin] ?? [])];
   return all.find((p) => p.bins.includes(bin) || names.some((n) => Object.hasOwn(p.deps, n)));
 }
 
@@ -42,12 +43,14 @@ export const commandsCheck: Check = {
       if (claim.meta?.via !== 'pnpm-exec') {
         return unknown(claim, 'commands', 'may be a global tool');
       }
-      return fail(
-        claim,
-        'commands',
-        'warning',
-        `Command \`${bin}\` is not installed as a dependency`,
-        [],
+      return inSkill(
+        fail(
+          claim,
+          'commands',
+          'warning',
+          `Command \`${bin}\` is not installed as a dependency`,
+          [],
+        ),
       );
     });
   },

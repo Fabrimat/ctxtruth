@@ -368,3 +368,75 @@ describe('npm scripts next to tool claims', () => {
     ]);
   });
 });
+
+describe('regolith', () => {
+  const config = JSON.stringify({
+    name: 'demo',
+    packs: { behaviorPack: './packs/BP', resourcePack: './packs/RP' },
+    regolith: {
+      dataPath: './packs/data',
+      filterDefinitions: { texture_list: { url: 'example/filters' }, lint: { runWith: 'shell' } },
+      profiles: { default: { filters: [{ filter: 'texture_list' }] }, build: { filters: [] } },
+    },
+  });
+  const regolith = (
+    value: string,
+    target: string,
+    extra: Record<string, string> = {},
+    file = 'CLAUDE.md',
+  ) => task('regolith', value, { target, ...extra }, file);
+
+  it('checks profiles and filters of the project config', async () => {
+    const rs = await run({ 'config.json': config }, [
+      regolith('build', 'profile'),
+      regolith('biuld', 'profile'),
+      regolith('lint', 'filter'),
+      regolith('texture_lst', 'filter'),
+    ]);
+    expect(verdicts(rs)).toEqual([
+      ['build', 'pass', undefined],
+      [
+        'biuld',
+        'fail',
+        'Profile `biuld` is not defined in the profiles of `config.json` (did you mean `build`?)',
+      ],
+      ['lint', 'pass', undefined],
+      [
+        'texture_lst',
+        'fail',
+        'Filter `texture_lst` is not defined in the filter definitions of `config.json` (did you mean `texture_list`?)',
+      ],
+    ]);
+  });
+
+  it('fails a name in prose only with a near match', async () => {
+    const rs = await run({ 'config.json': config }, [
+      regolith('texture_lists', 'filter', { prose: 'true' }),
+      regolith('eslint', 'filter', { prose: 'true' }),
+      regolith('default', 'profile', { prose: 'true' }),
+    ]);
+    expect(rs.map((r) => r.status)).toEqual(['fail', 'unknown', 'pass']);
+  });
+
+  it('finds the project above the doc or the only one in the repo', async () => {
+    const files = { 'addon/config.json': config, 'other/config.json': '{"name":"not regolith"}' };
+    const rs = await run(files, [
+      regolith('build', 'profile', {}, 'addon/docs/a.md'),
+      regolith('build', 'profile'),
+      regolith('nope', 'profile', { dir: 'other' }),
+    ]);
+    expect(verdicts(rs)).toEqual([
+      ['build', 'pass', undefined],
+      ['build', 'pass', undefined],
+      ['nope', 'unknown', 'no Regolith config.json'],
+    ]);
+  });
+
+  it('is unknown with two projects and no way to choose, or no project', async () => {
+    const two = { 'a/config.json': config, 'b/config.json': config };
+    expect((await run(two, [regolith('x', 'profile')]))[0]?.status).toBe('unknown');
+    expect((await run({}, [regolith('x', 'filter', { prose: 'true' })]))[0]?.reason).toBe(
+      'no Regolith config.json',
+    );
+  });
+});

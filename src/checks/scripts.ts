@@ -4,7 +4,7 @@ import { closest } from '../util/distance.js';
 import { provider } from './commands.js';
 import { TOOL_PMS, verifyTools } from './tools.js';
 import type { Check, CheckContext, CheckResult, Claim, PackageInfo } from '../types.js';
-import { docDir, fail, packageJsonPath, pass, unknown } from './result.js';
+import { docDir, fail, inSkill, packageJsonPath, pass, unknown } from './result.js';
 
 function matchFilter(filter: string, all: PackageInfo[]): PackageInfo[] {
   const f = filter
@@ -64,7 +64,12 @@ export const scriptsCheck: Check = {
       ctx,
     );
     let n = 0;
-    return claims.map((c) => verdicts.get(c) ?? (npm[n++] as CheckResult));
+    return claims.map((c) => {
+      const r = verdicts.get(c) ?? (npm[n++] as CheckResult);
+      // A skill's commands may run in the project it describes or scaffolds; only a command that
+      // names a workspace package (`pnpm --filter @acme/db`, `pnpm -C packages/db`) is sure.
+      return c.meta?.filter !== undefined || c.meta?.dir !== undefined ? r : inSkill(r);
+    });
   },
 };
 
